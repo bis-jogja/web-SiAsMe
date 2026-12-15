@@ -11,10 +11,13 @@ import {
   Camera,
   Eye,
   EyeOff,
+  Film,
   Glasses,
   Layers,
   Sparkles,
+  Square,
   Sun,
+  Video,
   ChevronDown,
   ChevronUp,
   Palette,
@@ -22,12 +25,12 @@ import {
 import type {
   BimModelData,
   CollaboratorPresence,
+  FacadeMotif,
   LightingPreset,
   ProjectAnnotation,
 } from '../types/bim';
 import {
   createProceduralMaterials,
-  type FacadeMotif,
   type ProceduralMaterialSet,
 } from '../three/proceduralMaterials';
 import { buildBimScene, type BimSceneGroups } from '../three/bimBuilder';
@@ -36,10 +39,13 @@ interface BimViewport3DProps {
   bimModel: BimModelData;
   lightingPreset: LightingPreset;
   onChangeLighting: (preset: LightingPreset) => void;
+  facadeMotif?: FacadeMotif;
+  onChangeFacadeMotif?: (motif: FacadeMotif) => void;
   annotations: ProjectAnnotation[];
   peers: CollaboratorPresence[];
   onSelectAnnotation?: (ann: ProjectAnnotation) => void;
   onInstantRender: (snapshotDataUrl: string) => void;
+  onInstantVideo?: (videoUrl: string) => void;
   onCursorBroadcast?: (pos: { x: number; y: number; z: number }) => void;
 }
 
@@ -137,10 +143,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   bimModel,
   lightingPreset,
   onChangeLighting,
+  facadeMotif: controlledMotif,
+  onChangeFacadeMotif,
   annotations,
   peers,
   onSelectAnnotation,
   onInstantRender,
+  onInstantVideo,
   onCursorBroadcast,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -152,14 +161,25 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   const [showFurniture, setShowFurniture] = useState(true);
   const [showStruct, setShowStruct] = useState(true);
   const [showMep, setShowMep] = useState(true);
-  const [facadeMotif, setFacadeMotif] = useState<FacadeMotif>('stone_teak');
+  const [internalMotif, setInternalMotif] = useState<FacadeMotif>('stone_teak');
+  const activeMotif: FacadeMotif = controlledMotif || bimModel.facadeMotif || internalMotif;
+  const setFacadeMotif = (next: FacadeMotif) => {
+    setInternalMotif(next);
+    onChangeFacadeMotif?.(next);
+  };
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [exploded, setExploded] = useState(0); // 0 to 1
   const [vrMode, setVrMode] = useState(false);
+  const [videoMode, setVideoMode] = useState(false);
+  const [recordingVideo, setRecordingVideo] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [stereoVr, setStereoVr] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [activeRoomIndex, setActiveRoomIndex] = useState(0);
   const [selectedPin, setSelectedPin] = useState<ProjectAnnotation | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
 
   // Refs to access live React state inside stable WebGL loop
   const stateRef = useRef({
@@ -171,6 +191,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     bloomEnabled,
     exploded,
     vrMode,
+    videoMode,
     stereoVr,
     lightingPreset,
   });
@@ -183,6 +204,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     bloomEnabled,
     exploded,
     vrMode,
+    videoMode,
     stereoVr,
     lightingPreset,
   };
@@ -194,6 +216,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     isSoftwareGl?: boolean;
     scene?: THREE.Scene;
     sky?: Sky;
+    envTex?: THREE.Texture;
     camera?: THREE.PerspectiveCamera;
     controls?: OrbitControls;
     bimGroups?: BimSceneGroups;
@@ -207,11 +230,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     vrMoveVec: { f: number; r: number };
     vrYawPitch: { yaw: number; pitch: number };
     cameraTargetGoal?: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
+    videoTime: number;
   }>({
     interiorLights: [],
     vrMoveVec: { f: 0, r: 0 },
     vrYawPitch: { yaw: -Math.PI * 0.65, pitch: -0.04 },
     cameraTargetGoal: null,
+    videoTime: 0,
   });
 
   const onSelectAnnotationRef = useRef(onSelectAnnotation);
@@ -269,8 +294,10 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
     const scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const initialEnv = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = initialEnv;
     scene.environmentIntensity = 0.88;
+    sceneRefs.current.envTex = initialEnv;
     pmremGenerator.dispose();
 
     // Lumion-style Physical Sky Dome
@@ -394,8 +421,44 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       frameId = window.setTimeout(poll, 5);
     }
 
+    // Lumion Cinematic Walkthrough Spline (Closed Smooth Loop)
+    const camPosCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(14.8, 7.2, 16.2),
+        new THREE.Vector3(10.8, 2.5, 10.6),
+        new THREE.Vector3(6.4, 1.85, 4.1),
+        new THREE.Vector3(6.2, 1.82, -1.3),
+        new THREE.Vector3(2.2, 1.88, -1.6),
+        new THREE.Vector3(-4.5, 2.0, 2.5),
+        new THREE.Vector3(-12.2, 5.4, 9.8),
+        new THREE.Vector3(0.0, 9.5, 18.0),
+      ],
+      true,
+      'centripetal',
+      0.5
+    );
+    const camLookCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(1.5, 1.6, 0.8),
+        new THREE.Vector3(4.5, 1.4, 2.0),
+        new THREE.Vector3(6.2, 1.6, -2.5),
+        new THREE.Vector3(3.2, 1.4, -3.5),
+        new THREE.Vector3(1.8, 1.2, -3.5),
+        new THREE.Vector3(-6.2, 1.2, 2.6),
+        new THREE.Vector3(0.0, 1.8, 0.0),
+        new THREE.Vector3(1.0, 1.5, 0.5),
+      ],
+      true,
+      'centripetal',
+      0.5
+    );
+    const splinePosVec = new THREE.Vector3();
+    const splineLookVec = new THREE.Vector3();
+    let breezeElapsed = 0;
+
     const drawFrame = () => {
       const dt = Math.min(clock.getDelta(), 0.1);
+      breezeElapsed += dt;
       const st = stateRef.current;
       const groups = sceneRefs.current.bimGroups;
       const mats = sceneRefs.current.mats;
@@ -403,8 +466,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       let needsMoreFrames = false;
 
       if (mats) {
-        mats.waterNormal.offset.x = (mats.waterNormal.offset.x + dt * 0.022) % 1;
-        mats.waterNormal.offset.y = (mats.waterNormal.offset.y + dt * 0.014) % 1;
+        mats.waterNormal.offset.x = (mats.waterNormal.offset.x + dt * 0.028) % 1;
+        mats.waterNormal.offset.y = (mats.waterNormal.offset.y + dt * 0.017) % 1;
       }
 
       if (groups) {
@@ -413,6 +476,14 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         groups.furnitureGroup.visible = st.showArch && st.showFurniture;
         groups.structGroup.visible = st.showStruct;
         groups.mepGroup.visible = st.showMep;
+
+        // Gentle tropical palm breeze animation in Video / VR mode
+        if (st.videoMode || st.vrMode) {
+          groups.palmGroups.forEach((palm, idx) => {
+            palm.rotation.z = Math.sin(breezeElapsed * 1.15 + idx * 1.3) * 0.024;
+            palm.rotation.x = Math.cos(breezeElapsed * 0.85 + idx * 0.9) * 0.018;
+          });
+        }
 
         const diff = Math.abs(st.exploded - currentExploded);
         if (diff > 0.002) {
@@ -426,8 +497,18 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         groups.furnitureGroup.position.y = currentExploded * 0.4;
       }
 
-      // Smooth camera transition if active
-      if (sceneRefs.current.cameraTargetGoal && !st.vrMode) {
+      // Smooth Lumion Video Walkthrough Camera Path
+      if (st.videoMode && !st.vrMode) {
+        sceneRefs.current.videoTime = (sceneRefs.current.videoTime + dt * 0.032) % 1;
+        const u = sceneRefs.current.videoTime;
+        camPosCurve.getPointAt(u, splinePosVec);
+        camLookCurve.getPointAt(u, splineLookVec);
+        camera.position.lerp(splinePosVec, 1 - Math.exp(-5 * dt));
+        controls.target.lerp(splineLookVec, 1 - Math.exp(-5 * dt));
+        camera.lookAt(controls.target);
+        needsMoreFrames = true;
+      } else if (sceneRefs.current.cameraTargetGoal && !st.vrMode) {
+        // Smooth camera transition if active
         const goal = sceneRefs.current.cameraTargetGoal;
         camera.position.lerp(goal.pos, 1 - Math.exp(-6 * dt));
         controls.target.lerp(goal.target, 1 - Math.exp(-6 * dt));
@@ -467,7 +548,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           camera.position.y = 1.65;
           needsMoreFrames = true;
         }
-      } else {
+      } else if (!st.videoMode) {
         controls.update();
       }
 
@@ -526,7 +607,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         const keepGoing = drawFrame();
         const done = () => {
           renderBusy = false;
-          if (renderDirty || keepGoing || stateRef.current.vrMode) {
+          if (renderDirty || keepGoing || stateRef.current.vrMode || stateRef.current.videoMode) {
             requestRender();
           }
         };
@@ -687,11 +768,12 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      sceneRefs.current.envTex?.dispose();
       renderer.dispose();
     };
   }, []);
 
-  // Rebuild 3D BIM Geometry when bimModel, annotations, or facadeMotif change
+  // Rebuild 3D BIM Geometry when bimModel, annotations, or activeMotif change
   useEffect(() => {
     const { renderer, scene, requestRender } = sceneRefs.current;
     if (!renderer || !scene) return;
@@ -704,7 +786,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
     const isSoftwareGl = Boolean(sceneRefs.current.isSoftwareGl);
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const mats = createProceduralMaterials(isSoftwareGl, maxAniso, bimModel.palette, facadeMotif);
+    const mats = createProceduralMaterials(isSoftwareGl, maxAniso, bimModel.palette, activeMotif);
     const bimGroups = buildBimScene(bimModel, mats, annotations);
     scene.add(bimGroups.root);
     sceneRefs.current.bimGroups = bimGroups;
@@ -720,11 +802,11 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         sceneRefs.current.mats = undefined;
       }
     };
-  }, [bimModel, annotations, facadeMotif]);
+  }, [bimModel, annotations, activeMotif]);
 
-  // Update Lumion Atmospheric Sky & Lighting Preset
+  // Update Lumion Atmospheric Sky, Sky PMREM Reflections & Lighting Preset
   useEffect(() => {
-    const { scene, sky, renderer, sunLight, hemiLight, interiorLights, bloomPass, requestRender } =
+    const { scene, sky, renderer, isSoftwareGl, sunLight, hemiLight, interiorLights, bloomPass, requestRender } =
       sceneRefs.current;
     if (!scene || !renderer || !sunLight || !hemiLight) return;
 
@@ -744,13 +826,35 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       skyUniforms['mieCoefficient'].value = cfg.mieCoeff;
       skyUniforms['mieDirectionalG'].value = cfg.mieDirG;
       skyUniforms['sunPosition'].value.copy(sunDir);
+
+      // Update live environment reflections on glass, water, marble & metal from Sky dome (GPU only)
+      if (!isSoftwareGl) {
+        const skyEnvScene = new THREE.Scene();
+        const skyClone = new Sky();
+        skyClone.scale.setScalar(120);
+        const cu = skyClone.material.uniforms;
+        cu['turbidity'].value = cfg.turbidity;
+        cu['rayleigh'].value = cfg.rayleigh;
+        cu['mieCoefficient'].value = cfg.mieCoeff;
+        cu['mieDirectionalG'].value = cfg.mieDirG;
+        cu['sunPosition'].value.copy(sunDir);
+        skyEnvScene.add(skyClone);
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const newEnv = pmrem.fromScene(skyEnvScene, 0.04).texture;
+        pmrem.dispose();
+        skyClone.geometry.dispose();
+        skyClone.material.dispose();
+        sceneRefs.current.envTex?.dispose();
+        sceneRefs.current.envTex = newEnv;
+        scene.environment = newEnv;
+      }
     }
 
     sunLight.color.setHex(cfg.sunColor);
     sunLight.intensity = cfg.sunInt;
     sunLight.position.copy(sunDir).multiplyScalar(30);
     if (sunLight.position.y < 3) {
-      sunLight.position.y = 6; // Keep soft grazing shadows valid even at twilight
+      sunLight.position.y = 6;
     }
 
     hemiLight.color.setHex(cfg.hemiSky);
@@ -821,7 +925,16 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
   useEffect(() => {
     sceneRefs.current.requestRender?.();
-  }, [showArch, showRoof, showFurniture, showStruct, showMep, bloomEnabled, exploded, stereoVr]);
+  }, [showArch, showRoof, showFurniture, showStruct, showMep, bloomEnabled, exploded, stereoVr, videoMode]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    };
+  }, []);
 
   const handleCaptureRender = () => {
     const { renderer, composer, isSoftwareGl, scene, camera } = sceneRefs.current;
@@ -835,8 +948,72 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     onInstantRender(dataUrl);
   };
 
+  const handleToggleVideoRecord = () => {
+    const renderer = sceneRefs.current.renderer;
+    if (!renderer) return;
+
+    if (recordingVideo && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      return;
+    }
+
+    const canvas = renderer.domElement as HTMLCanvasElement & { captureStream?: (fps: number) => MediaStream };
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      setVideoMode(true);
+      return;
+    }
+
+    setVrMode(false);
+    setVideoMode(true);
+    sceneRefs.current.requestRender?.();
+
+    try {
+      const stream = canvas.captureStream(30);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4500000 });
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        if (recordTimerRef.current) {
+          clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setRecordingVideo(false);
+        setRecordSeconds(0);
+        stream.getTracks().forEach((tr) => tr.stop());
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          onInstantVideo?.(url);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setRecordingVideo(true);
+      setRecordSeconds(0);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => {
+          if (s + 1 >= 10) {
+            recorder.stop();
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      setRecordingVideo(false);
+    }
+  };
+
   const handleCameraPreset = (preset: 'iso' | 'pool' | 'top' | 'interior') => {
     setVrMode(false);
+    setVideoMode(false);
     const t = sceneRefs.current.teleportTo;
     if (!t) return;
     if (preset === 'iso') t(15.5, 9.8, 17.5, 0, 0.5);
@@ -886,11 +1063,15 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         </div>
       )}
 
-      {/* Minimal Top-Left Viewport Header + Instant Actions */}
+      {/* Minimal Top-Left Viewport Header + Instant Video & Photo Actions */}
       <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="pointer-events-auto bg-slate-900/90 border border-white/15 rounded-lg px-3 py-1.5 text-white flex items-center gap-3">
           <span className="text-xs font-semibold whitespace-nowrap">
-            {vrMode ? 'Mode VR Eksplorasi Ruangan' : 'Viewport BIM 3D Fotorealistis'}
+            {vrMode
+              ? 'Mode VR Eksplorasi Ruangan'
+              : videoMode
+                ? 'Tur Video Sinematik Realistis'
+                : 'Viewport BIM 3D Fotorealistis'}
           </span>
           <span className="text-slate-400 text-xs">·</span>
           <span className="text-xs font-mono text-slate-300 tabular-nums whitespace-nowrap">
@@ -898,9 +1079,39 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           </span>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <button
-            onClick={() => setVrMode((v) => !v)}
+            onClick={() => {
+              setVrMode(false);
+              setVideoMode((v) => !v);
+            }}
+            className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+              videoMode
+                ? 'bg-emerald-700 border-emerald-500 text-white hover:bg-emerald-800'
+                : 'bg-slate-900/90 border-white/15 text-white hover:bg-slate-800'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" />
+            {videoMode ? 'Hentikan Tur' : 'Video Lumion'}
+          </button>
+
+          <button
+            onClick={handleToggleVideoRecord}
+            className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+              recordingVideo
+                ? 'bg-red-700 border-red-500 text-white hover:bg-red-800'
+                : 'bg-slate-900/90 border-white/15 text-white hover:bg-slate-800'
+            }`}
+          >
+            {recordingVideo ? <Square className="w-3 h-3 fill-current" /> : <Video className="w-3.5 h-3.5" />}
+            {recordingVideo ? `Simpan (${recordSeconds}s)` : 'Rekam Video'}
+          </button>
+
+          <button
+            onClick={() => {
+              setVideoMode(false);
+              setVrMode((v) => !v);
+            }}
             className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
               vrMode
                 ? 'bg-amber-600 border-amber-500 text-white hover:bg-amber-700'
@@ -908,7 +1119,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             }`}
           >
             <Glasses className="w-3.5 h-3.5" />
-            {vrMode ? 'Keluar Mode VR' : 'Mode VR Ruangan'}
+            {vrMode ? 'Keluar VR' : 'Mode VR'}
           </button>
 
           <button
@@ -916,7 +1127,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-700 text-white hover:bg-blue-800 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 border border-blue-600"
           >
             <Camera className="w-3.5 h-3.5" />
-            Render Instan
+            Render Foto
           </button>
         </div>
       </div>
@@ -1109,7 +1320,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
               <Palette className="w-3.5 h-3.5 text-teal-400 ml-1.5" />
               <select
-                value={facadeMotif}
+                value={activeMotif}
                 onChange={(e) => setFacadeMotif(e.target.value as FacadeMotif)}
                 aria-label="Motif Fasad"
                 className="bg-transparent text-[11px] text-slate-200 px-1 py-1 focus:outline-none cursor-pointer"

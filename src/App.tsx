@@ -31,6 +31,7 @@ import type {
   CollaboratorPresence,
   ConstructionProject,
   Discipline,
+  FacadeMotif,
   LightingPreset,
   ProjectAnnotation,
   RabItem,
@@ -76,8 +77,11 @@ function MainApp() {
   const [scheduleTasks, setScheduleTasks] = useState<ScheduleTask[]>(DEFAULT_SCHEDULE_TASKS);
   const [annotations, setAnnotations] = useState<ProjectAnnotation[]>(DEFAULT_ANNOTATIONS);
 
-  // Instant Render Studio Modal
+  // Instant Render Studio Modal (Snapshot & Walkthrough Video)
   const [renderSnapshot, setRenderSnapshot] = useState<string | null>(null);
+  const [renderVideoUrl, setRenderVideoUrl] = useState<string | null>(null);
+
+  const activeMotif: FacadeMotif = project.facadeMotif || bimModel.facadeMotif || 'stone_teak';
 
   // Real-time WebSocket Collaboration State
   const [clientId] = useState(() => `usr_${Math.random().toString(36).slice(2, 9)}`);
@@ -236,7 +240,12 @@ function MainApp() {
             );
           } else if (msg.type === 'bim:updated' && msg.senderId !== clientId) {
             isRemoteUpdateRef.current = true;
-            if (msg.bimModel) setBimModel(msg.bimModel);
+            if (msg.bimModel) {
+              setBimModel(msg.bimModel);
+              if (msg.bimModel.facadeMotif) {
+                setProject((prev) => ({ ...prev, facadeMotif: msg.bimModel.facadeMotif }));
+              }
+            }
             if (msg.lightingPreset) {
               setProject((prev) => ({ ...prev, lightingPreset: msg.lightingPreset }));
             }
@@ -313,20 +322,68 @@ function MainApp() {
     sendWs({ type: 'bim:patch', bimModel, lightingPreset: preset });
   };
 
+  const handleFacadeMotifChange = (motif: FacadeMotif) => {
+    const nextBim: BimModelData = { ...bimModel, facadeMotif: motif };
+    setBimModel(nextBim);
+    setProject((p) => ({ ...p, facadeMotif: motif }));
+    sendWs({ type: 'bim:patch', bimModel: nextBim });
+  };
+
   const handleApplyDesign = (updates: {
-    palette: BimModelData['palette'];
+    palette?: BimModelData['palette'];
+    facadeMotif?: FacadeMotif;
+    primaryFloorFinish?: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber';
     lightingPreset?: LightingPreset;
     styleName?: string;
   }) => {
-    const nextBim: BimModelData = { ...bimModel, palette: updates.palette };
+    const nextMotif = updates.facadeMotif || bimModel.facadeMotif || project.facadeMotif || 'stone_teak';
+    const nextRooms = updates.primaryFloorFinish
+      ? bimModel.rooms.map((r) => {
+          if (r.type === 'terrace') return { ...r, floorFinish: 'deck_timber' as const };
+          if (r.type === 'bathroom') return { ...r, floorFinish: 'ceramic_tile' as const };
+          return { ...r, floorFinish: updates.primaryFloorFinish! };
+        })
+      : bimModel.rooms;
+
+    const nextBim: BimModelData = {
+      ...bimModel,
+      palette: updates.palette || bimModel.palette,
+      facadeMotif: nextMotif,
+      rooms: nextRooms,
+    };
     setBimModel(nextBim);
     const nextLight = updates.lightingPreset || project.lightingPreset;
     setProject((p) => ({
       ...p,
+      facadeMotif: nextMotif,
       lightingPreset: nextLight,
       materialStyle: updates.styleName || p.materialStyle,
     }));
     sendWs({ type: 'bim:patch', bimModel: nextBim, lightingPreset: nextLight });
+  };
+
+  const handleOpenInstantSnapshot = (dataUrl: string) => {
+    if (renderVideoUrl) {
+      URL.revokeObjectURL(renderVideoUrl);
+      setRenderVideoUrl(null);
+    }
+    setRenderSnapshot(dataUrl);
+  };
+
+  const handleOpenInstantVideo = (videoUrl: string) => {
+    if (renderVideoUrl && renderVideoUrl !== videoUrl) {
+      URL.revokeObjectURL(renderVideoUrl);
+    }
+    setRenderSnapshot(null);
+    setRenderVideoUrl(videoUrl);
+  };
+
+  const handleCloseRenderModal = () => {
+    if (renderVideoUrl) {
+      URL.revokeObjectURL(renderVideoUrl);
+    }
+    setRenderSnapshot(null);
+    setRenderVideoUrl(null);
   };
 
   const handleGenerated2DTo3D = (payload: {
@@ -536,9 +593,12 @@ function MainApp() {
               bimModel={bimModel}
               lightingPreset={project.lightingPreset}
               onChangeLighting={handleLightingChange}
+              facadeMotif={activeMotif}
+              onChangeFacadeMotif={handleFacadeMotifChange}
               annotations={annotations}
               peers={peers}
-              onInstantRender={(dataUrl) => setRenderSnapshot(dataUrl)}
+              onInstantRender={handleOpenInstantSnapshot}
+              onInstantVideo={handleOpenInstantVideo}
               onCursorBroadcast={(pos) => sendWs({ type: 'presence:update', activeTab, cursor: pos })}
             />
 
@@ -546,6 +606,12 @@ function MainApp() {
               ownerId={user?.uid || 'local_studio'}
               projectId={project.id}
               bimModel={bimModel}
+              facadeMotif={activeMotif}
+              lightingPreset={project.lightingPreset}
+              onNavigateTab={(tab) => {
+                setActiveTab(tab);
+                sendWs({ type: 'presence:update', activeTab: tab });
+              }}
               onGenerated={handleGenerated2DTo3D}
               onApplyDesign={handleApplyDesign}
             />
@@ -594,13 +660,14 @@ function MainApp() {
       </footer>
 
       {/* Modals */}
-      {renderSnapshot && (
+      {(renderSnapshot || renderVideoUrl) && (
         <InstantRenderModal
           snapshotUrl={renderSnapshot}
+          videoUrl={renderVideoUrl}
           lightingPreset={project.lightingPreset}
           style={project.materialStyle}
           projectTitle={project.title}
-          onClose={() => setRenderSnapshot(null)}
+          onClose={handleCloseRenderModal}
         />
       )}
 

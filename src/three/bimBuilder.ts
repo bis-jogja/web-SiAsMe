@@ -11,6 +11,7 @@ export interface BimSceneGroups {
   mepGroup: THREE.Group;
   pinsGroup: THREE.Group;
   siteGroup: THREE.Group;
+  palmGroups: THREE.Group[];
   pinMeshes: THREE.Object3D[];
   disposeGeometries: () => void;
 }
@@ -173,12 +174,34 @@ function createRoomFurniture(
     vase.castShadow = true;
     group.add(vase);
 
-    // Fluted wood TV feature wall & console
+    // Fluted wood TV feature wall & console + warm backlight strip
     for (let s = -7; s <= 7; s++) {
       addBox(0.06, 2.6, 0.05, s * 0.16, 1.3, 2.02, mats.wood);
     }
     addBox(2.5, 0.42, 0.46, 0, 0.21, 1.82, mats.wood);
     addBox(1.65, 0.92, 0.05, 0, 1.15, 1.92, mats.trim);
+    addBox(1.55, 0.82, 0.015, 0, 1.15, 1.96, mats.emissiveWarm);
+    // Framed minimalist wall art behind sofa
+    addBox(0.9, 1.1, 0.04, -0.58, 1.75, -1.78, mats.trim);
+    addBox(0.8, 1.0, 0.045, -0.58, 1.75, -1.77, ceramicWhite);
+    addBox(0.9, 1.1, 0.04, 0.58, 1.75, -1.78, mats.trim);
+    addBox(0.8, 1.0, 0.045, 0.58, 1.75, -1.77, cushionAccent);
+    // Potted indoor monstera plant
+    const potGeo = new THREE.CylinderGeometry(0.18, 0.14, 0.34, 12);
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b6e35, roughness: 0.65 });
+    extraMats.push(leafMat);
+    geos.push(potGeo);
+    const pot = new THREE.Mesh(potGeo, ceramicWhite);
+    pot.position.set(-1.95, 0.17, -1.35);
+    pot.castShadow = true;
+    group.add(pot);
+    const leafGeo = new THREE.DodecahedronGeometry(0.28, 1);
+    geos.push(leafGeo);
+    const foliage = new THREE.Mesh(leafGeo, leafMat);
+    foliage.position.set(-1.95, 0.55, -1.35);
+    foliage.scale.set(1.1, 1.35, 1.1);
+    foliage.castShadow = true;
+    group.add(foliage);
     // Floor lamp with warm glowing shade
     const poleGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.65, 8);
     const shadeGeo = new THREE.CylinderGeometry(0.16, 0.24, 0.28, 16);
@@ -215,49 +238,64 @@ function createRoomFurniture(
     }
   } else if (room.type === 'kitchen') {
     // Waterfall marble island + bar stools + brass pendants
-    const iw = Math.min(2.5, room.width * 0.7);
+    const iw = Math.min(2.3, room.width * 0.72);
     addBox(iw, 0.9, 0.86, 0, 0.45, 0.35, counterMat);
     addBox(iw + 0.06, 0.06, 0.9, 0, 0.92, 0.35, mats.marble);
     // Pendant lights above island
     const pendGeo = new THREE.CylinderGeometry(0.14, 0.18, 0.2, 14);
     geos.push(pendGeo);
-    for (const px of [-0.6, 0.6]) {
+    for (const px of [-0.55, 0.55]) {
       const p = new THREE.Mesh(pendGeo, mats.emissiveWarm);
       p.position.set(px, 2.25, 0.35);
       group.add(p);
     }
     // Bar stools
-    for (const sx of [-0.7, 0, 0.7]) {
-      addBox(0.38, 0.08, 0.38, sx, 0.65, 1.0, mats.wood);
+    for (const sx of [-0.65, 0, 0.65]) {
+      addBox(0.36, 0.08, 0.36, sx, 0.65, 1.0, mats.wood);
       addBox(0.06, 0.62, 0.06, sx, 0.31, 1.0, mats.trim);
     }
-    // Back kitchen cabinetry + upper wall cabinets
-    const cw = Math.min(3.2, room.width * 0.86);
-    addBox(cw, 0.9, 0.68, 0, 0.45, -room.depth / 2 + 0.48, mats.wood);
-    addBox(cw, 0.05, 0.72, 0, 0.92, -room.depth / 2 + 0.48, mats.marble);
-    addBox(cw, 0.75, 0.4, 0, 2.05, -room.depth / 2 + 0.35, counterMat);
+    // Back kitchen cabinetry, cooktop, range hood & refrigerator
+    const cw = Math.min(2.8, room.width * 0.86);
+    addBox(cw, 0.9, 0.66, -0.15, 0.45, -room.depth / 2 + 0.48, mats.wood);
+    addBox(cw, 0.05, 0.7, -0.15, 0.92, -room.depth / 2 + 0.48, mats.marble);
+    addBox(0.75, 0.03, 0.45, -0.3, 0.95, -room.depth / 2 + 0.48, mats.trim); // Cooktop
+    addBox(0.85, 0.5, 0.48, -0.3, 2.15, -room.depth / 2 + 0.42, mats.steel); // Range hood
+    addBox(0.76, 1.95, 0.68, cw / 2 + 0.2, 0.98, -room.depth / 2 + 0.5, mats.steel); // Double-door fridge
+    addBox(cw - 0.9, 0.72, 0.38, -0.25, 2.1, -room.depth / 2 + 0.34, counterMat);
   } else if (room.type === 'bathroom') {
-    addBox(1.2, 0.78, 0.52, -room.width * 0.18, 0.39, -room.depth * 0.25, mats.wood);
-    addBox(0.6, 0.16, 0.42, -room.width * 0.18, 0.86, -room.depth * 0.25, ceramicWhite);
-    addBox(0.42, 0.42, 0.64, room.width * 0.22, 0.21, -room.depth * 0.2, ceramicWhite);
-    addBox(0.04, 2.1, Math.min(1.2, room.depth * 0.48), 0, 1.05, room.depth * 0.2, mats.glass);
+    addBox(1.15, 0.78, 0.5, -room.width * 0.16, 0.39, -room.depth * 0.25, mats.wood);
+    addBox(0.55, 0.14, 0.38, -room.width * 0.16, 0.85, -room.depth * 0.25, ceramicWhite);
+    // Floating mirror with warm backlit LED halo
+    addBox(0.95, 0.85, 0.025, -room.width * 0.16, 1.5, -room.depth * 0.42, mats.emissiveWarm);
+    addBox(0.88, 0.78, 0.03, -room.width * 0.16, 1.5, -room.depth * 0.4, mats.steel);
+    // WC & rain shower enclosure
+    addBox(0.4, 0.42, 0.62, room.width * 0.2, 0.21, -room.depth * 0.2, ceramicWhite);
+    addBox(0.04, 2.05, Math.min(1.1, room.depth * 0.44), 0, 1.03, room.depth * 0.22, mats.glass);
+    addBox(0.24, 0.04, 0.24, room.width * 0.22, 2.15, room.depth * 0.25, mats.steel);
   } else if (room.type === 'terrace') {
-    // Outdoor dining table + chairs + sun lounger
-    addBox(1.9, 0.07, 1.0, -1.1, 0.74, -0.2, mats.wood);
-    addBox(0.08, 0.72, 0.88, -1.9, 0.36, -0.2, mats.trim);
-    addBox(0.08, 0.72, 0.88, -0.3, 0.36, -0.2, mats.trim);
-    for (const cx of [-1.55, -0.65]) {
+    // Outdoor dining table + chairs + sun lounger + timber pergola beams
+    addBox(1.9, 0.07, 1.0, -0.95, 0.74, -0.25, mats.wood);
+    addBox(0.08, 0.72, 0.88, -1.75, 0.36, -0.25, mats.trim);
+    addBox(0.08, 0.72, 0.88, -0.15, 0.36, -0.25, mats.trim);
+    for (const cx of [-1.4, -0.5]) {
       addBox(0.45, 0.42, 0.45, cx, 0.21, -0.95, mats.wood);
-      addBox(0.45, 0.42, 0.45, cx, 0.21, 0.55, mats.wood);
+      addBox(0.45, 0.42, 0.45, cx, 0.21, 0.5, mats.wood);
     }
     // Lounge daybed
-    addBox(2.0, 0.24, 0.88, 1.5, 0.18, 0.7, mats.wood);
-    addBox(1.9, 0.16, 0.82, 1.5, 0.38, 0.7, fabricLinen);
+    addBox(2.0, 0.24, 0.88, 1.45, 0.18, 0.75, mats.wood);
+    addBox(1.9, 0.16, 0.82, 1.45, 0.38, 0.75, fabricLinen);
+    // Glass pool-side safety balustrade + stainless spigots along south edge
+    addBox(room.width - 0.5, 0.95, 0.03, 0, 0.48, room.depth / 2 - 0.08, mats.glass);
+    addBox(room.width - 0.45, 0.04, 0.05, 0, 0.96, room.depth / 2 - 0.08, mats.steel);
+    for (let sx = -room.width / 2 + 0.5; sx <= room.width / 2 - 0.5; sx += 1.4) {
+      addBox(0.06, 0.18, 0.06, sx, 0.09, room.depth / 2 - 0.08, mats.steel);
+    }
   } else if (room.type === 'office') {
     addBox(1.7, 0.06, 0.78, 0, 0.74, -0.35, mats.wood);
     addBox(0.06, 0.72, 0.7, -0.75, 0.36, -0.35, mats.trim);
     addBox(0.06, 0.72, 0.7, 0.75, 0.36, -0.35, mats.trim);
     addBox(0.56, 0.48, 0.56, 0, 0.44, 0.4, fabricCharcoal);
+    addBox(0.65, 0.4, 0.03, 0, 1.0, -0.45, mats.trim); // Ultrawide studio monitor
   }
 
   return group;
@@ -423,6 +461,7 @@ export function buildBimScene(
   const geos: THREE.BufferGeometry[] = [];
   const extraMats: THREE.Material[] = [];
   const pinMeshes: THREE.Object3D[] = [];
+  const palmGroups: THREE.Group[] = [];
 
   root.add(siteGroup, structGroup, archGroup, furnitureGroup, mepGroup, roofGroup, pinsGroup);
 
@@ -507,7 +546,26 @@ export function buildBimScene(
     const palm = createTropicalPalm(geos, extraMats, sc);
     palm.position.set(px, 0.02, pz);
     siteGroup.add(palm);
+    palmGroups.push(palm);
   }
+
+  // Modern Low Perimeter Stone & Timber Slat Garden Wall
+  const fenceBaseGeo = new THREE.BoxGeometry(lotW, 0.65, 0.22);
+  const sideFenceGeo = new THREE.BoxGeometry(0.22, 0.65, lotD);
+  geos.push(fenceBaseGeo, sideFenceGeo);
+  const northFence = new THREE.Mesh(fenceBaseGeo, mats.facadeAccent);
+  northFence.position.set(0, 0.32, -lotD / 2 + 0.15);
+  northFence.castShadow = true;
+  northFence.receiveShadow = true;
+  const westFence = new THREE.Mesh(sideFenceGeo, mats.facadeAccent);
+  westFence.position.set(-lotW / 2 + 0.15, 0.32, 0);
+  westFence.castShadow = true;
+  westFence.receiveShadow = true;
+  const eastFence = new THREE.Mesh(sideFenceGeo, mats.facadeAccent);
+  eastFence.position.set(lotW / 2 - 0.15, 0.32, 0);
+  eastFence.castShadow = true;
+  eastFence.receiveShadow = true;
+  siteGroup.add(northFence, westFence, eastFence);
 
   const shrubSpots: Array<[number, number, number]> = [
     [-data.widthM / 2 - 1.2, data.depthM / 2 + 0.9, 1.0],
@@ -663,7 +721,18 @@ export function buildBimScene(
     structGroup.add(bMesh);
   }
 
-  // 6. MEP Systems
+  // 6. Clash-Free Engineered MEP Systems (Orthogonal Auto-Snap + Ceiling Hanger Rods + Wall Sleeves + Bak Kontrol)
+  const ceilingAnchorY = data.floors * data.wallHeightM + 0.12;
+  const hangerMat = mats.steel;
+
+  const isPointInsideWall = (px: number, pz: number, wall: BimWall): boolean => {
+    const minX = Math.min(wall.x1, wall.x2) - wall.thickness * 0.6;
+    const maxX = Math.max(wall.x1, wall.x2) + wall.thickness * 0.6;
+    const minZ = Math.min(wall.z1, wall.z2) - wall.thickness * 0.6;
+    const maxZ = Math.max(wall.z1, wall.z2) + wall.thickness * 0.6;
+    return px >= minX && px <= maxX && pz >= minZ && pz <= maxZ;
+  };
+
   for (const mep of data.mepSystems) {
     if (mep.points.length < 2) continue;
     const mepMat =
@@ -676,15 +745,32 @@ export function buildBimScene(
             : mats.mepHvac;
     const radius = Math.max(0.022, (mep.diameterMm || 50) / 1600);
 
-    for (let i = 0; i < mep.points.length - 1; i++) {
-      const p1 = new THREE.Vector3(mep.points[i].x, mep.points[i].y, mep.points[i].z);
-      const p2 = new THREE.Vector3(mep.points[i + 1].x, mep.points[i + 1].y, mep.points[i + 1].z);
+    // Ensure horizontal runs with significant diagonal X & Z deltas snap orthogonally via 90-deg elbow!
+    const orthoPoints: THREE.Vector3[] = [
+      new THREE.Vector3(mep.points[0].x, mep.points[0].y, mep.points[0].z),
+    ];
+    for (let i = 1; i < mep.points.length; i++) {
+      const prev = orthoPoints[orthoPoints.length - 1];
+      const next = new THREE.Vector3(mep.points[i].x, mep.points[i].y, mep.points[i].z);
+      const dx = Math.abs(next.x - prev.x);
+      const dy = Math.abs(next.y - prev.y);
+      const dz = Math.abs(next.z - prev.z);
+      if (dx > 0.25 && dz > 0.25 && dy < 0.35) {
+        // Insert intermediate 90-degree corner so pipe never diagonally slashes across walls/rooms
+        orthoPoints.push(new THREE.Vector3(next.x, prev.y, prev.z));
+      }
+      orthoPoints.push(next);
+    }
+
+    for (let i = 0; i < orthoPoints.length - 1; i++) {
+      const p1 = orthoPoints[i];
+      const p2 = orthoPoints[i + 1];
       const segLen = p1.distanceTo(p2);
       if (segLen < 0.02) continue;
 
       const pipeGeo =
         mep.system === 'hvac'
-          ? new THREE.BoxGeometry(radius * 2.2, radius * 1.5, segLen)
+          ? new THREE.BoxGeometry(radius * 2.1, radius * 1.4, segLen)
           : new THREE.CylinderGeometry(radius, radius, segLen, 10);
       geos.push(pipeGeo);
       const mesh = new THREE.Mesh(pipeGeo, mepMat);
@@ -696,11 +782,71 @@ export function buildBimScene(
       }
       mepGroup.add(mesh);
 
-      const elbowGeo = new THREE.SphereGeometry(radius * 1.25, 8, 8);
+      // 90-degree elbow / junction fitting
+      const elbowGeo = new THREE.SphereGeometry(radius * 1.28, 10, 10);
       geos.push(elbowGeo);
       const elbow = new THREE.Mesh(elbowGeo, mepMat);
       elbow.position.copy(p1);
       mepGroup.add(elbow);
+
+      // Add ceiling hanger rods & steel clamps for elevated horizontal runs (no floating pipes!)
+      const isHorizontal = Math.abs(p2.y - p1.y) < 0.25;
+      const midY = (p1.y + p2.y) / 2;
+      if (isHorizontal && midY > 2.0 && midY < ceilingAnchorY - 0.1) {
+        const hangerCount = Math.max(1, Math.floor(segLen / 2.6));
+        const hangerH = ceilingAnchorY - midY;
+        const rodGeo = new THREE.CylinderGeometry(0.012, 0.012, hangerH, 6);
+        const clampGeo = new THREE.CylinderGeometry(radius * 1.35, radius * 1.35, 0.06, 10);
+        geos.push(rodGeo, clampGeo);
+        for (let h = 1; h <= hangerCount; h++) {
+          const t = h / (hangerCount + 1);
+          const hx = THREE.MathUtils.lerp(p1.x, p2.x, t);
+          const hz = THREE.MathUtils.lerp(p1.z, p2.z, t);
+          const rod = new THREE.Mesh(rodGeo, hangerMat);
+          rod.position.set(hx, midY + hangerH / 2, hz);
+          const clamp = new THREE.Mesh(clampGeo, hangerMat);
+          clamp.position.set(hx, midY, hz);
+          mepGroup.add(rod, clamp);
+        }
+      }
+
+      // Add engineered wall penetration sleeve collar wherever horizontal pipe crosses a wall
+      if (isHorizontal && midY > 0.2 && midY < data.wallHeightM) {
+        const samples = Math.max(3, Math.ceil(segLen * 2));
+        let lastCrossWallId = '';
+        for (let s = 1; s < samples; s++) {
+          const t = s / samples;
+          const sx = THREE.MathUtils.lerp(p1.x, p2.x, t);
+          const sz = THREE.MathUtils.lerp(p1.z, p2.z, t);
+          const hitWall = data.walls.find((w) => w.id !== lastCrossWallId && isPointInsideWall(sx, sz, w));
+          if (hitWall) {
+            lastCrossWallId = hitWall.id;
+            const sleeveGeo = new THREE.CylinderGeometry(radius * 1.55, radius * 1.55, hitWall.thickness + 0.08, 12);
+            geos.push(sleeveGeo);
+            const sleeve = new THREE.Mesh(sleeveGeo, hangerMat);
+            sleeve.position.set(sx, midY, sz);
+            sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+            mepGroup.add(sleeve);
+          }
+        }
+      }
+    }
+
+    // End cap / underground inspection bak kontrol for drainage terminal
+    const lastPt = orthoPoints[orthoPoints.length - 1];
+    const endElbowGeo = new THREE.SphereGeometry(radius * 1.28, 10, 10);
+    geos.push(endElbowGeo);
+    const endElbow = new THREE.Mesh(endElbowGeo, mepMat);
+    endElbow.position.copy(lastPt);
+    mepGroup.add(endElbow);
+
+    if (mep.system === 'plumbing_waste') {
+      const boxGeo = new THREE.BoxGeometry(0.55, 0.55, 0.55);
+      geos.push(boxGeo);
+      const bakKontrol = new THREE.Mesh(boxGeo, mats.concrete);
+      bakKontrol.position.set(lastPt.x, -0.22, lastPt.z);
+      bakKontrol.receiveShadow = true;
+      mepGroup.add(bakKontrol);
     }
   }
 
@@ -752,6 +898,7 @@ export function buildBimScene(
     mepGroup,
     pinsGroup,
     siteGroup,
+    palmGroups,
     pinMeshes,
     disposeGeometries: () => {
       geos.forEach((g) => g.dispose());

@@ -1,6 +1,7 @@
 export type Discipline = 'Arsitek' | 'Sipil' | 'MEP' | 'Kontraktor' | 'Owner';
 export type WorkCategory = 'Persiapan' | 'Struktur' | 'Arsitektur' | 'MEP';
 export type LightingPreset = 'golden_hour' | 'daylight_studio' | 'evening_warm' | 'overcast_soft';
+export type FacadeMotif = 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal';
 export type WorkspaceTab = 'studio' | 'rab' | 'schedule' | 'consultant' | 'shopdrawing';
 
 export interface BimRoom {
@@ -80,6 +81,7 @@ export interface BimModelData {
   depthM: number;
   wallHeightM: number;
   floors: number;
+  facadeMotif?: FacadeMotif;
   palette?: BimPalette;
   rooms: BimRoom[];
   walls: BimWall[];
@@ -142,6 +144,7 @@ export interface ConstructionProject {
   status: 'draft' | 'active' | 'review' | 'completed';
   shareCode: string;
   lightingPreset: LightingPreset;
+  facadeMotif?: FacadeMotif;
   materialStyle: string;
 }
 

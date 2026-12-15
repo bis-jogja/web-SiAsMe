@@ -122,11 +122,15 @@ async function startServer() {
       }
 
       const instruction = `Anda adalah konsultan senior Arsitektur, Teknik Sipil (Struktur), dan MEP (Mekanikal, Elektrikal, Plumbing) di Indonesia.
-Analisis denah 2D (atau deskripsi bangunan) yang diberikan dan hasilkan model BIM 3D parametrik yang akurat secara spasial, lengkap dengan:
-1. Tata ruang (rooms) dalam meter dengan koordinat pusat bangunan di (0, 0). Pastikan ruangan tidak tumpang tindih, membentuk denah yang rapi dalam bounding box widthM x depthM.
-2. Dinding (walls) dengan segmen koordinat x1,z1 ke x2,z2, tinggi wallHeightM (sekitar 3.4m per lantai), bukaan pintu (door / sliding_glass) dan jendela (window).
-3. Grid kolom struktur beton bertulang / baja (columns) di setiap pertemuan sudut dinding utama dan bentang <= 4.5m, serta balok struktur (beams) penghubung kolom.
-4. Jalur sistem MEP (mepSystems): pipa air bersih (plumbing_clean, diameterMm 25), pipa air kotor/limbah (plumbing_waste, diameterMm 110), jalur kabel & panel MCB (electrical, diameterMm 20), dan ducting/pipa AC HVAC (hvac, diameterMm 160).
+Analisis denah 2D (atau deskripsi bangunan) yang diberikan dan hasilkan model BIM 3D parametrik yang akurat secara spasial dan BEBAS BENTROKAN (clash-free), lengkap dengan:
+1. Tata ruang (rooms) dalam meter dengan koordinat pusat bangunan di (0, 0). Pastikan ruangan tidak tumpang tindih, membentuk denah ortogonal yang rapi dalam bounding box widthM x depthM.
+2. Dinding (walls) dengan segmen ortogonal x1,z1 ke x2,z2 yang tepat menyentuh batas ruangan, tinggi wallHeightM (3.5m per lantai), bukaan pintu (door / sliding_glass) dan jendela (window).
+3. Grid kolom struktur beton bertulang / baja (columns) di setiap pertemuan sudut dinding utama dengan tinggi PERSIS sama dengan wallHeightM (3.5m), serta balok struktur (beams) penghubung kolom di elevasi y = wallHeightM - 0.05 (tebal 0.45m, sehingga soffit balok ada di y = wallHeightM - 0.275).
+4. Jalur sistem MEP (mepSystems) WAJIB ORTOGONAL (hanya sejajar sumbu X, Y, atau Z — DILARANG rute diagonal memotong ruangan) dan TIDAK BOLEH MELAYANG atau MENABRAK BALOK:
+   - pipa air bersih (plumbing_clean, diameterMm 25): naik dari shaft dinding ke plenum plafon y = wallHeightM - 0.48 (di bawah soffit balok), lalu belok siku 90° mengikuti koridor/dinding basah kamar mandi & dapur dan turun vertikal di dinding ke y = 0.9m.
+   - pipa air kotor/limbah (plumbing_waste, diameterMm 110): tertanam rapi di bawah pelat lantai pada elevasi y = -0.22m s/d -0.40m menuju bak kontrol luar bangunan.
+   - jalur kabel & panel MCB (electrical, diameterMm 28): naik dari panel dinding ke plenum plafon y = wallHeightM - 0.38 dan bercabang ortogonal ke pusat ruangan.
+   - ducting/pipa AC HVAC (hvac, diameterMm 150): melintas lurus ortogonal di plenum plafon elevasi y = wallHeightM - 0.62 di bawah balok struktur.
 5. RAB (Rencana Anggaran Biaya) lengkap berbasis standar SNI / AHSP Indonesia tahun berjalan dalam Rupiah (IDR), mencakup kategori 'Persiapan', 'Struktur', 'Arsitektur', dan 'MEP'. Pastikan totalPriceIdr = Math.round(volume * unitPriceIdr).
 6. Penjadwalan konstruksi (scheduleTasks) mingguan yang logis dari minggu ke-1 hingga selesai, dengan total weightPct = 100%.
 
@@ -167,6 +171,7 @@ Kembalikan HANYA JSON sesuai schema.`;
                   depthM: { type: Type.NUMBER },
                   wallHeightM: { type: Type.NUMBER },
                   floors: { type: Type.INTEGER },
+                  facadeMotif: { type: Type.STRING },
                   palette: {
                     type: Type.OBJECT,
                     properties: {
@@ -340,22 +345,32 @@ Kembalikan HANYA JSON sesuai schema.`;
   // 2. Free AI Architectural Design & Material Palette Generator
   app.post('/api/ai/design-assistant', async (req, res) => {
     try {
-      const { stylePrompt, currentSummary } = req.body ?? {};
+      const { stylePrompt, preferredMotif, preferredFloor, preferredLighting, currentSummary } = req.body ?? {};
       const ai = getAiClient();
 
       const response = await ai.models.generateContent({
         model: MODEL_FREE,
-        contents: `Anda adalah arsitek dan desainer interior kelas dunia. Berikan rekomendasi pembaruan desain arsitektur dan material PBR berdasarkan permintaan berikut:
-Permintaan gaya desain: "${stylePrompt || 'Tropis Kontemporer Kayu Jati & Beton Ekspos'}"
-Konteks bangunan saat ini: ${JSON.stringify(currentSummary || {})}
+        contents: `Anda adalah arsitek dan desainer interior kelas dunia. Rancang spesifikasi desain arsitektur dan material PBR yang persis sesuai keinginan pengguna:
+- Permintaan pengguna: "${stylePrompt || 'Tropis Kontemporer Kayu Jati & Batu Andesit'}"
+- Preferensi Motif Fasad (jika dipilih): ${preferredMotif || 'bebas sesuai gaya'}
+- Preferensi Lantai Utama (jika dipilih): ${preferredFloor || 'bebas sesuai gaya'}
+- Preferensi Pencahayaan (jika dipilih): ${preferredLighting || 'bebas sesuai gaya'}
+- Konteks bangunan saat ini: ${JSON.stringify(currentSummary || {})}
 
-Berikan skema warna hex yang harmonis untuk fasad/dinding, kusen aluminium/baja, atap, aksen kayu, serta rekomendasi pencahayaan dan material.`,
+Pilih nilai yang tepat dari opsi berikut:
+- facadeMotif: 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal'
+- primaryFloorFinish: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber'
+- lightingPreset: 'golden_hour' | 'daylight_studio' | 'evening_warm' | 'overcast_soft'
+
+Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone, dan floorAccent serta catatan desain arsitektural dalam Bahasa Indonesia.`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               styleName: { type: Type.STRING },
+              facadeMotif: { type: Type.STRING },
+              primaryFloorFinish: { type: Type.STRING },
               lightingPreset: { type: Type.STRING },
               palette: {
                 type: Type.OBJECT,
@@ -374,7 +389,7 @@ Berikan skema warna hex yang harmonis untuk fasad/dinding, kusen aluminium/baja,
                 items: { type: Type.STRING },
               },
             },
-            required: ['styleName', 'lightingPreset', 'palette', 'designNotes', 'materialSpecs'],
+            required: ['styleName', 'facadeMotif', 'primaryFloorFinish', 'lightingPreset', 'palette', 'designNotes', 'materialSpecs'],
           },
         },
       });

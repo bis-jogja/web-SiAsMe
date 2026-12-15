@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
 import {
+  Building2,
   Download,
+  FileCheck2,
+  Film,
   Image as ImageIcon,
   Loader2,
+  MessageSquareCode,
   Palette,
   Sliders,
+  Sparkles,
   Upload,
   Wand2,
   X,
@@ -13,9 +18,11 @@ import { SAMPLE_FLOORPLAN_URL, SAMPLE_SHOWCASE_URL } from '../data/defaultProjec
 import type {
   BimModelData,
   ConstructionProject,
+  FacadeMotif,
   LightingPreset,
   RabItem,
   ScheduleTask,
+  WorkspaceTab,
 } from '../types/bim';
 
 interface FloorplanGeneratorCardProps {
@@ -40,16 +47,50 @@ async function fetchUrlAsDataUrl(url: string): Promise<{ dataUrl: string; mimeTy
   });
 }
 
+const MOTIF_OPTIONS: Array<{ id: FacadeMotif; label: string }> = [
+  { id: 'stone_teak', label: 'Batu Andesit & Jati' },
+  { id: 'board_concrete', label: 'Beton Ekspos Serat' },
+  { id: 'brick_terracotta', label: 'Bata Terakota' },
+  { id: 'travertine_minimal', label: 'Travertine Minimalis' },
+];
+
+const FLOOR_OPTIONS: Array<{ id: 'marble' | 'oak_wood' | 'ceramic_tile'; label: string }> = [
+  { id: 'marble', label: 'Marmer Calacatta' },
+  { id: 'oak_wood', label: 'Parket Kayu Ek' },
+  { id: 'ceramic_tile', label: 'Terrazzo Geometris' },
+];
+
+const LIGHTING_OPTIONS: Array<{ id: LightingPreset; label: string }> = [
+  { id: 'golden_hour', label: 'Golden Hour' },
+  { id: 'daylight_studio', label: 'Siang Studio' },
+  { id: 'evening_warm', label: 'Malam Hangat' },
+  { id: 'overcast_soft', label: 'Softbox Mendung' },
+];
+
 export const FloorplanAndDesignPanel: React.FC<
   FloorplanGeneratorCardProps & {
     bimModel: BimModelData;
+    facadeMotif: FacadeMotif;
+    lightingPreset: LightingPreset;
+    onNavigateTab: (tab: WorkspaceTab) => void;
     onApplyDesign: (updates: {
-      palette: BimModelData['palette'];
+      palette?: BimModelData['palette'];
+      facadeMotif?: FacadeMotif;
+      primaryFloorFinish?: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber';
       lightingPreset?: LightingPreset;
       styleName?: string;
     }) => void;
   }
-> = ({ onGenerated, ownerId, projectId, bimModel, onApplyDesign }) => {
+> = ({
+  onGenerated,
+  ownerId,
+  projectId,
+  bimModel,
+  facadeMotif,
+  lightingPreset,
+  onNavigateTab,
+  onApplyDesign,
+}) => {
   const [floorplanPreview, setFloorplanPreview] = useState<string>(SAMPLE_FLOORPLAN_URL);
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
   const [projectName, setProjectName] = useState('Villa Tropis Modern');
@@ -59,7 +100,8 @@ export const FloorplanAndDesignPanel: React.FC<
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
 
-  // Free AI Design Assistant state
+  // Custom Design Chooser & Free AI Design Assistant state
+  const [preferredFloor, setPreferredFloor] = useState<'marble' | 'oak_wood' | 'ceramic_tile'>('marble');
   const [designPrompt, setDesignPrompt] = useState('');
   const [designLoading, setDesignLoading] = useState(false);
   const [designResult, setDesignResult] = useState<{
@@ -158,8 +200,15 @@ export const FloorplanAndDesignPanel: React.FC<
         updatedBy: ownerId,
         widthM: Number(data.bimModel?.widthM) || 16,
         depthM: Number(data.bimModel?.depthM) || 10,
-        wallHeightM: Number(data.bimModel?.wallHeightM) || 3.4,
+        wallHeightM: Number(data.bimModel?.wallHeightM) || 3.5,
         floors: Number(data.bimModel?.floors) || floors,
+        facadeMotif:
+          data.bimModel?.facadeMotif === 'stone_teak' ||
+          data.bimModel?.facadeMotif === 'board_concrete' ||
+          data.bimModel?.facadeMotif === 'brick_terracotta' ||
+          data.bimModel?.facadeMotif === 'travertine_minimal'
+            ? data.bimModel.facadeMotif
+            : facadeMotif,
         palette: data.bimModel?.palette || bimModel.palette,
         rooms: data.bimModel?.rooms || [],
         walls: data.bimModel?.walls || [],
@@ -190,8 +239,7 @@ export const FloorplanAndDesignPanel: React.FC<
   };
 
   const handleDesignAi = async (customPrompt?: string) => {
-    const promptToUse = (customPrompt || designPrompt).trim();
-    if (!promptToUse) return;
+    const promptToUse = (customPrompt || designPrompt).trim() || `Desain ${facadeMotif} dengan lantai ${preferredFloor}`;
     setDesignLoading(true);
     try {
       const res = await fetch('/api/ai/design-assistant', {
@@ -199,6 +247,9 @@ export const FloorplanAndDesignPanel: React.FC<
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           stylePrompt: promptToUse,
+          preferredMotif: facadeMotif,
+          preferredFloor,
+          preferredLighting: lightingPreset,
           currentSummary: {
             widthM: bimModel.widthM,
             depthM: bimModel.depthM,
@@ -208,16 +259,36 @@ export const FloorplanAndDesignPanel: React.FC<
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menerapkan gaya desain AI.');
+
       const validLighting: LightingPreset =
         data.lightingPreset === 'golden_hour' ||
         data.lightingPreset === 'daylight_studio' ||
         data.lightingPreset === 'evening_warm' ||
         data.lightingPreset === 'overcast_soft'
           ? data.lightingPreset
-          : 'golden_hour';
+          : lightingPreset;
+
+      const validMotif: FacadeMotif =
+        data.facadeMotif === 'stone_teak' ||
+        data.facadeMotif === 'board_concrete' ||
+        data.facadeMotif === 'brick_terracotta' ||
+        data.facadeMotif === 'travertine_minimal'
+          ? data.facadeMotif
+          : facadeMotif;
+
+      const validFloor =
+        data.primaryFloorFinish === 'marble' ||
+        data.primaryFloorFinish === 'oak_wood' ||
+        data.primaryFloorFinish === 'ceramic_tile'
+          ? data.primaryFloorFinish
+          : preferredFloor;
+
+      setPreferredFloor(validFloor);
 
       onApplyDesign({
         palette: data.palette,
+        facadeMotif: validMotif,
+        primaryFloorFinish: validFloor,
         lightingPreset: validLighting,
         styleName: data.styleName,
       });
@@ -234,210 +305,340 @@ export const FloorplanAndDesignPanel: React.FC<
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* 2D Floorplan -> 3D + RAB + Schedule */}
-      <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+    <div className="space-y-6">
+      {/* Visible Free AI Features Hub Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-start gap-3">
+          <div className="p-2 rounded-lg bg-blue-50 text-blue-700 shrink-0">
+            <Wand2 className="w-4 h-4" />
+          </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Konversi Otomatis Denah 2D ke 3D, RAB & Jadwal
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Unggah gambar denah 2D — AI mengekstrak ruang, struktur kolom/balok, jalur MEP, RAB SNI, dan Kurva-S sekaligus.
+            <h3 className="text-xs font-semibold text-slate-900">Denah 2D → 3D + RAB & Jadwal</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              Unggah denah 2D, AI otomatis membangun model BIM bebas clash, RAB SNI & Kurva-S.
             </p>
           </div>
-          <label className="px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
-            <Upload className="w-3.5 h-3.5" />
-            Pilih Denah 2D
-            <input type="file" accept="image/*" onChange={handleUpload2D} className="hidden" />
-          </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch">
-          <div className="sm:col-span-5 border border-slate-200 rounded-lg overflow-hidden bg-slate-50 flex flex-col">
-            <img
-              src={floorplanPreview}
-              alt="Pratinjau Denah 2D"
-              referrerPolicy="no-referrer"
-              className="w-full h-44 object-cover bg-white"
-            />
-            <div className="p-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600 bg-white">
-              <span>Denah 2D Aktif</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setFloorplanPreview(SAMPLE_FLOORPLAN_URL);
-                  setMimeType('image/jpeg');
-                }}
-                className="text-blue-700 hover:underline font-medium"
-              >
-                Pakai Sampel
-              </button>
+        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-start gap-3">
+          <div className="p-2 rounded-lg bg-teal-50 text-teal-700 shrink-0">
+            <Palette className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900">Desain & Motif AI Gratis</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              Pilih motif fasad batu/beton/bata, material lantai, dan atmosfer matahari sesuka Anda.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('consultant')}
+          className="text-left bg-white border border-slate-200 hover:border-blue-300 rounded-xl p-3.5 flex items-start gap-3 transition-colors"
+        >
+          <div className="p-2 rounded-lg bg-amber-50 text-amber-700 shrink-0">
+            <MessageSquareCode className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900">Konsultan Struktur, Arsitek & MEP</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              Audit struktur beton SNI, utilitas MEP, hingga efisiensi biaya konstruksi otomatis.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('shopdrawing')}
+          className="text-left bg-white border border-slate-200 hover:border-blue-300 rounded-xl p-3.5 flex items-start gap-3 transition-colors"
+        >
+          <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700 shrink-0">
+            <FileCheck2 className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900">Koreksi Shopdrawing Real-Time</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              Deteksi bentrokan gambar kerja (clash) dan rekomendasi perbaikan lengkap langsung pada denah.
+            </p>
+          </div>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* 2D Floorplan -> 3D + RAB + Schedule */}
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Konversi Otomatis Denah 2D ke 3D, RAB & Jadwal
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Unggah gambar denah 2D — AI mengekstrak ruang, struktur kolom/balok, jalur MEP ortogonal bebas clash, RAB SNI, dan Kurva-S.
+              </p>
             </div>
+            <label className="px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
+              <Upload className="w-3.5 h-3.5" />
+              Pilih Denah 2D
+              <input type="file" accept="image/*" onChange={handleUpload2D} className="hidden" />
+            </label>
           </div>
 
-          <div className="sm:col-span-7 flex flex-col justify-between gap-3">
-            <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-stretch">
+            <div className="sm:col-span-5 border border-slate-200 rounded-lg overflow-hidden bg-slate-50 flex flex-col">
+              <img
+                src={floorplanPreview}
+                alt="Pratinjau Denah 2D"
+                referrerPolicy="no-referrer"
+                className="w-full h-44 object-cover bg-white"
+              />
+              <div className="p-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600 bg-white">
+                <span>Denah 2D Aktif</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloorplanPreview(SAMPLE_FLOORPLAN_URL);
+                    setMimeType('image/jpeg');
+                  }}
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  Pakai Sampel
+                </button>
+              </div>
+            </div>
+
+            <div className="sm:col-span-7 flex flex-col justify-between gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Nama Proyek
+                  </label>
+                  <input
+                    type="text"
+                    value={projectName}
+                    onChange={(e) => setProjectName(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Jumlah Lantai
+                  </label>
+                  <select
+                    value={floors}
+                    onChange={(e) => setFloors(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value={1}>1 Lantai</option>
+                    <option value={2}>2 Lantai</option>
+                    <option value={3}>3 Lantai</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Nama Proyek
+                  Gaya & Spesifikasi Bangunan
                 </label>
                 <input
                   type="text"
-                  value={projectName}
-                  onChange={(e) => setProjectName(e.target.value)}
+                  value={style}
+                  onChange={(e) => setStyle(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
+
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Jumlah Lantai
-                </label>
-                <select
-                  value={floors}
-                  onChange={(e) => setFloors(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  <option value={1}>1 Lantai</option>
-                  <option value={2}>2 Lantai</option>
-                  <option value={3}>3 Lantai</option>
-                </select>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Catatan tambahan (misal: tambah rooftop atau kolam renang)..."
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Gaya & Spesifikasi Bangunan
-              </label>
-              <input
-                type="text"
-                value={style}
-                onChange={(e) => setStyle(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-              />
-            </div>
-
-            <div>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Catatan ruang tambahan (opsional, misal: tambah carport atau kolam)..."
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleGenerateFrom2D}
-              disabled={generating}
-              className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-            >
-              {generating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Menghasilkan 3D, Struktur, MEP, RAB & Jadwal...
-                </>
-              ) : (
-                <>
-                  <Wand2 className="w-4 h-4" />
-                  Generate 3D, RAB & Jadwal Otomatis (AI Gratis)
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {genError && (
-          <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {genError}
-          </div>
-        )}
-      </div>
-
-      {/* Free AI Architectural Design & Material Studio */}
-      <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Asisten Desain & Material AI Gratis
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Ubah skema warna PBR, fasad kayu/beton, dan atmosfer pencahayaan seketika.
-              </p>
-            </div>
-            <Palette className="w-4 h-4 text-blue-700 shrink-0" />
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              'Tropis Kayu Jati & Beton Ekspos',
-              'Japandi Minimalis Oak Terang',
-              'Industrial Baja Hitam & Bata',
-              'Klasik Modern Marmer Cream',
-            ].map((preset) => (
               <button
-                key={preset}
                 type="button"
-                onClick={() => {
-                  setDesignPrompt(preset);
-                  handleDesignAi(preset);
-                }}
-                disabled={designLoading}
-                className="px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                onClick={handleGenerateFrom2D}
+                disabled={generating}
+                className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
               >
-                {preset}
+                {generating ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Menghasilkan 3D, Struktur, MEP, RAB & Jadwal...
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="w-4 h-4" />
+                    Generate 3D, RAB & Jadwal Otomatis (AI Gratis)
+                  </>
+                )}
               </button>
-            ))}
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={designPrompt}
-              onChange={(e) => setDesignPrompt(e.target.value)}
-              placeholder="Ketik gaya desain impian Anda..."
-              className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-            />
-            <button
-              type="button"
-              onClick={() => handleDesignAi()}
-              disabled={designLoading || !designPrompt.trim()}
-              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap flex items-center gap-1.5"
-            >
-              {designLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Terapkan
-            </button>
-          </div>
-
-          {designResult ? (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-              <div className="font-semibold text-slate-900">{designResult.styleName}</div>
-              <p className="text-slate-600 leading-relaxed">{designResult.designNotes}</p>
-              {designResult.materialSpecs.length > 0 && (
-                <ul className="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5 pt-1">
-                  {designResult.materialSpecs.slice(0, 3).map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              )}
             </div>
-          ) : (
-            <div className="rounded-lg overflow-hidden border border-slate-200 relative h-28">
-              <img
-                src={SAMPLE_SHOWCASE_URL}
-                alt="Referensi Visualisasi Tropis Minimalis"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent flex items-end p-3">
-                <span className="text-xs text-white font-medium">
-                  Inspirasi Render Arsitektur: Tropis Beton Ekspos & Kayu Jati
-                </span>
-              </div>
+          </div>
+
+          {genError && (
+            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+              {genError}
             </div>
           )}
+        </div>
+
+        {/* Custom Architectural Design Studio & Free AI Assistant */}
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4">
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Pilihan Desain Sesuai Keinginan Anda (AI Gratis)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Atur motif fasad, material lantai, atmosfer cahaya, atau minta AI merancang konsep khusus.
+                </p>
+              </div>
+              <Sparkles className="w-4 h-4 text-blue-700 shrink-0" />
+            </div>
+
+            {/* Direct Interactive Design Selectors */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <div className="text-[11px] font-medium text-slate-600 mb-1.5 flex items-center gap-1">
+                  <Building2 className="w-3 h-3" /> Motif Dinding & Fasad
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MOTIF_OPTIONS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onApplyDesign({ facadeMotif: m.id })}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border ${
+                        facadeMotif === m.id
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-medium text-slate-600 mb-1.5">
+                  Material Lantai & Pencahayaan
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex gap-1">
+                    {FLOOR_OPTIONS.map((fl) => (
+                      <button
+                        key={fl.id}
+                        type="button"
+                        onClick={() => {
+                          setPreferredFloor(fl.id);
+                          onApplyDesign({ primaryFloorFinish: fl.id });
+                        }}
+                        className={`flex-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors border truncate ${
+                          preferredFloor === fl.id
+                            ? 'bg-blue-700 text-white border-blue-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {fl.label.split(' ')[0]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {LIGHTING_OPTIONS.map((li) => (
+                      <button
+                        key={li.id}
+                        type="button"
+                        onClick={() => onApplyDesign({ lightingPreset: li.id })}
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors border truncate ${
+                          lightingPreset === li.id
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {li.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Style Presets */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'Villa Bali Resort Batu Andesit & Jati',
+                'Japandi Minimalis Oak Terang & Travertine',
+                'Industrial Beton Ekspos & Baja Hitam',
+                'Mediterania Bata Terakota Hangat',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setDesignPrompt(preset);
+                    handleDesignAi(preset);
+                  }}
+                  disabled={designLoading}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={designPrompt}
+                onChange={(e) => setDesignPrompt(e.target.value)}
+                placeholder="Ketik gaya desain sesuai keinginan Anda (misal: mewah marmer putih & lampu hangat)..."
+                className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => handleDesignAi()}
+                disabled={designLoading}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap flex items-center gap-1.5"
+              >
+                {designLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Terapkan AI
+              </button>
+            </div>
+
+            {designResult ? (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                <div className="font-semibold text-slate-900">{designResult.styleName}</div>
+                <p className="text-slate-600 leading-relaxed">{designResult.designNotes}</p>
+                {designResult.materialSpecs.length > 0 && (
+                  <ul className="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5 pt-1">
+                    {designResult.materialSpecs.slice(0, 3).map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-lg overflow-hidden border border-slate-200 relative h-24">
+                <img
+                  src={SAMPLE_SHOWCASE_URL}
+                  alt="Referensi Visualisasi Tropis Minimalis"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent flex items-end p-3">
+                  <span className="text-xs text-white font-medium">
+                    Referensi Render Lumion: Klik tombol "Video Lumion" atau "Rekam Video" pada viewport di atas
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -445,7 +646,8 @@ export const FloorplanAndDesignPanel: React.FC<
 };
 
 interface InstantRenderModalProps {
-  snapshotUrl: string;
+  snapshotUrl?: string | null;
+  videoUrl?: string | null;
   lightingPreset: LightingPreset;
   style: string;
   projectTitle: string;
@@ -454,6 +656,7 @@ interface InstantRenderModalProps {
 
 export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
   snapshotUrl,
+  videoUrl,
   lightingPreset,
   style,
   projectTitle,
@@ -471,7 +674,10 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
   } | null>(null);
   const [enhancing, setEnhancing] = useState(false);
 
+  const isVideo = Boolean(videoUrl);
+
   const handleAiEnhance = async () => {
+    if (!snapshotUrl) return;
     setEnhancing(true);
     try {
       const res = await fetch('/api/ai/render-enhance', {
@@ -505,6 +711,14 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
   };
 
   const handleDownload = () => {
+    if (videoUrl) {
+      const a = document.createElement('a');
+      a.href = videoUrl;
+      a.download = `Video_Walkthrough_${projectTitle.replace(/\s+/g, '_')}.webm`;
+      a.click();
+      return;
+    }
+    if (!snapshotUrl) return;
     const img = new Image();
     img.onload = () => {
       const canvas = document.createElement('canvas');
@@ -527,9 +741,11 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <ImageIcon className="w-4 h-4 text-blue-700" />
+            {isVideo ? <Film className="w-4 h-4 text-emerald-700" /> : <ImageIcon className="w-4 h-4 text-blue-700" />}
             <h3 className="text-sm font-semibold text-slate-900">
-              {aiInfo?.renderTitle || `Studio Render Instan — ${projectTitle}`}
+              {isVideo
+                ? `Studio Video Render Realistis — ${projectTitle}`
+                : aiInfo?.renderTitle || `Studio Render Instan — ${projectTitle}`}
             </h3>
           </div>
           <button
@@ -543,14 +759,27 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
 
         <div className="grid grid-cols-1 lg:grid-cols-12">
           <div className="lg:col-span-8 bg-slate-900 flex items-center justify-center p-3">
-            <img
-              src={snapshotUrl}
-              alt="Hasil Render 3D Instan"
-              className="w-full max-h-[460px] object-contain rounded-lg"
-              style={{
-                filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
-              }}
-            />
+            {videoUrl ? (
+              <video
+                src={videoUrl}
+                controls
+                autoPlay
+                loop
+                className="w-full max-h-[460px] rounded-lg bg-black"
+                style={{
+                  filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
+                }}
+              />
+            ) : snapshotUrl ? (
+              <img
+                src={snapshotUrl}
+                alt="Hasil Render 3D Instan"
+                className="w-full max-h-[460px] object-contain rounded-lg"
+                style={{
+                  filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
+                }}
+              />
+            ) : null}
           </div>
 
           <div className="lg:col-span-4 p-5 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-l border-slate-200">
@@ -560,13 +789,15 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
                   <Sliders className="w-3.5 h-3.5 text-blue-700" />
                   Kalibrasi Fotorealistik
                 </span>
-                <button
-                  onClick={handleAiEnhance}
-                  disabled={enhancing}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
-                >
-                  {enhancing ? 'Menganalisis...' : 'Optimasi AI Gratis'}
-                </button>
+                {!isVideo && (
+                  <button
+                    onClick={handleAiEnhance}
+                    disabled={enhancing}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                  >
+                    {enhancing ? 'Menganalisis...' : 'Optimasi AI Gratis'}
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2.5 text-xs">
@@ -651,7 +882,7 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
               className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white flex items-center justify-center gap-2"
             >
               <Download className="w-4 h-4" />
-              Unduh Render High-Res (JPG)
+              {isVideo ? 'Unduh Video Walkthrough (.webm)' : 'Unduh Render High-Res (JPG)'}
             </button>
           </div>
         </div>
@@ -659,3 +890,4 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
     </div>
   );
 };
+
