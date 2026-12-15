@@ -6,7 +6,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,15 +66,21 @@ function formatGeminiErrorMessage(err: unknown, fallbackText: string): string {
   return parsedMsg || fallbackText;
 }
 
+function safeParseJson<T = Record<string, unknown>>(rawText: string | undefined): T {
+  const trimmed = (rawText ?? '{}').trim();
+  const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  return JSON.parse(unfenced || '{}') as T;
+}
+
 async function generateContentWithRetry(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
 ) {
   const attempts: Array<{ model: string; delayMs: number }> = [
     { model: MODEL_FREE_PRIMARY, delayMs: 0 },
-    { model: MODEL_FREE_PRIMARY, delayMs: 1100 },
-    { model: MODEL_FREE_FALLBACK, delayMs: 1800 },
-    { model: MODEL_FREE_FALLBACK, delayMs: 3200 },
+    { model: MODEL_FREE_FALLBACK, delayMs: 1000 },
+    { model: MODEL_FREE_PRIMARY, delayMs: 2200 },
+    { model: MODEL_FREE_FALLBACK, delayMs: 3600 },
   ];
 
   let lastErr: unknown;
@@ -84,8 +90,18 @@ async function generateContentWithRetry(
       await new Promise((resolve) => setTimeout(resolve, step.delayMs + jitter));
     }
     try {
+      const baseConfig = request.config ? { ...request.config } : {};
+      if (step.model === MODEL_FREE_PRIMARY) {
+        baseConfig.thinkingConfig = baseConfig.thinkingConfig ?? {
+          thinkingLevel: ThinkingLevel.LOW,
+        };
+      } else {
+        delete baseConfig.thinkingConfig;
+      }
+
       return await ai.models.generateContent({
         ...request,
+        config: baseConfig,
         model: step.model,
       });
     } catch (err) {
@@ -93,7 +109,6 @@ async function generateContentWithRetry(
       if (!isTransientError(err)) {
         throw err;
       }
-      console.warn(`[AI Retry] ${step.model} transient error, continuing fallback chain...`);
     }
   }
   throw lastErr;
@@ -403,7 +418,7 @@ Kembalikan HANYA JSON sesuai schema.`;
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = safeParseJson(response.text);
       res.json(parsed);
     } catch (err) {
       const status = isTransientError(err) ? 503 : 500;
@@ -464,7 +479,7 @@ Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone
         },
       });
 
-      res.json(JSON.parse((response.text ?? '{}').trim()));
+      res.json(safeParseJson(response.text));
     } catch (err) {
       const status = isTransientError(err) ? 503 : 500;
       res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menghasilkan desain AI.') });
@@ -514,7 +529,7 @@ Berikan parameter kalibrasi fotorealistik instan (exposure, contrast, warmth, sa
         },
       });
 
-      res.json(JSON.parse((response.text ?? '{}').trim()));
+      res.json(safeParseJson(response.text));
     } catch (err) {
       const status = isTransientError(err) ? 503 : 500;
       res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menganalisis render instan.') });
@@ -560,7 +575,7 @@ Berikan jawaban teknis yang presisi, mudah dipahami oleh kontraktor maupun pemil
         },
       });
 
-      res.json(JSON.parse((response.text ?? '{}').trim()));
+      res.json(safeParseJson(response.text));
     } catch (err) {
       const status = isTransientError(err) ? 503 : 500;
       res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menghubungi konsultan AI.') });
@@ -628,7 +643,7 @@ Identifikasi 3 hingga 6 temuan konkret lengkap dengan koordinat posisi pada gamb
         },
       });
 
-      res.json(JSON.parse((response.text ?? '{}').trim()));
+      res.json(safeParseJson(response.text));
     } catch (err) {
       const status = isTransientError(err) ? 503 : 500;
       res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal memeriksa shopdrawing dengan AI.') });

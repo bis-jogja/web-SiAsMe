@@ -96,8 +96,8 @@ export const CollabModal: React.FC<CollabModalProps> = ({
   const [chatText, setChatText] = useState('');
 
   // GitHub Pages Builder State
-  const [ghUsername, setGhUsername] = useState('studio-arsiteka');
-  const [ghRepo, setGhRepo] = useState('arsiteka-bim-web');
+  const [ghUsername, setGhUsername] = useState('');
+  const [ghRepo, setGhRepo] = useState('web-SiAsMe');
   const [copiedGhCmd, setCopiedGhCmd] = useState(false);
   const [copiedWorkflow, setCopiedWorkflow] = useState(false);
 
@@ -110,7 +110,9 @@ export const CollabModal: React.FC<CollabModalProps> = ({
   if (!open) return null;
 
   const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(activeProject.id)}`;
-  const previewGhUrl = `https://${(ghUsername || 'username').trim()}.github.io/${(ghRepo || 'arsiteka-bim-web').trim()}/`;
+  const cleanUser = (ghUsername || 'username-github-anda').trim();
+  const cleanRepo = (ghRepo || 'web-SiAsMe').trim();
+  const previewGhUrl = `https://${cleanUser}.github.io/${cleanRepo}/`;
 
   const handleCopyLink = async () => {
     try {
@@ -218,7 +220,7 @@ export const CollabModal: React.FC<CollabModalProps> = ({
                   type="text"
                   value={ghRepo}
                   onChange={(e) => setGhRepo(e.target.value)}
-                  placeholder="misal: arsiteka-bim-web"
+                  placeholder="misal: web-SiAsMe"
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
@@ -227,7 +229,19 @@ export const CollabModal: React.FC<CollabModalProps> = ({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-[11px] font-medium text-slate-500">Alamat Web Publik GitHub Pages Anda</div>
-                <div className="text-sm font-mono font-semibold text-blue-700 break-all">{previewGhUrl}</div>
+                {ghUsername.trim() ? (
+                  <a
+                    href={previewGhUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm font-mono font-semibold text-blue-700 hover:underline inline-flex items-center gap-1.5 break-all"
+                  >
+                    {previewGhUrl}
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
+                ) : (
+                  <div className="text-sm font-mono font-semibold text-blue-700 break-all">{previewGhUrl}</div>
+                )}
               </div>
               <button
                 onClick={handleDownloadStaticSite}
@@ -290,9 +304,9 @@ export const CollabModal: React.FC<CollabModalProps> = ({
                   Klik tombol <strong>Unduh Web Statis (index.html)</strong> di atas untuk mendapatkan satu halaman web mandiri berisi spesifikasi arsitektur, koordinasi MEP, tabel RAB SNI, jadwal mingguan, dan gambar render proyek aktif.
                 </p>
                 <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4">
-                  <li>Buat repositori baru di GitHub bernama <span className="font-mono">{ghRepo || 'arsiteka-bim-web'}</span>.</li>
+                  <li>Buat atau buka repositori GitHub Anda bernama <span className="font-mono">{cleanRepo}</span>.</li>
                   <li>Unggah file <span className="font-mono">index.html</span> hasil unduhan ke branch <span className="font-mono">main</span>.</li>
-                  <li>Buka <strong>Settings → Pages</strong>, pilih <strong>Deploy from a branch (main)</strong>, dan web langsung aktif di <span className="font-mono">{previewGhUrl}</span>.</li>
+                  <li>Buka <strong>Settings → Pages</strong>, pilih <strong>Source: GitHub Actions</strong> (atau branch <span className="font-mono">main</span>), lalu klik alamat <span className="font-mono">{previewGhUrl}</span>.</li>
                 </ul>
               </div>
             </div>

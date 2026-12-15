@@ -68,7 +68,7 @@ jobs:
 
 export function buildGitCommands(username: string, repo: string): string {
   const cleanUser = (username || 'username-anda').trim();
-  const cleanRepo = (repo || 'arsiteka-bim-proyek').trim();
+  const cleanRepo = (repo || 'web-SiAsMe').trim();
   return `git init
 git add .
 git commit -m "Deploy Arsiteka BIM web ke GitHub Pages"
