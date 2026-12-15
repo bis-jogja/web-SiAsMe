@@ -1,0 +1,6 @@
+{
+  "name": "Arsiteka BIM",
+  "description": "Platform terpadu Sipil, Arsitektur, dan MEP berbasis AI untuk pemodelan 3D realistis, VR walkthrough, RAB otomatis, penjadwalan Kurva-S, konsultan teknik, dan koreksi shopdrawing real-time.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

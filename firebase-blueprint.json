@@ -1,0 +1,438 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile for an AEC team member.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "discipline": {
+          "type": "string",
+          "enum": ["Arsitek", "Sipil", "MEP", "Kontraktor", "Owner"]
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "discipline", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII record isolated under user document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "ConstructionProject": {
+      "title": "ConstructionProject",
+      "description": "Top-level integrated Civil, Architecture, and MEP project record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "buildingType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "totalAreaM2": {
+          "type": "number"
+        },
+        "estimatedCostIdr": {
+          "type": "number"
+        },
+        "durationWeeks": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "active", "review", "completed"]
+        },
+        "shareCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lightingPreset": {
+          "type": "string",
+          "enum": ["golden_hour", "daylight_studio", "evening_warm", "overcast_soft"]
+        },
+        "materialStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerName",
+        "title",
+        "buildingType",
+        "totalAreaM2",
+        "estimatedCostIdr",
+        "durationWeeks",
+        "status",
+        "shareCode",
+        "lightingPreset",
+        "materialStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectMember": {
+      "title": "ProjectMember",
+      "description": "Collaborator membership entry for a construction project.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Owner", "Arsitek", "Sipil", "MEP"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt", "updatedAt"]
+    },
+    "BimModelSnapshot": {
+      "title": "BimModelSnapshot",
+      "description": "Parametric 3D BIM model geometry state for a project.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "widthM": { "type": "number" },
+        "depthM": { "type": "number" },
+        "wallHeightM": { "type": "number" },
+        "floors": { "type": "number" },
+        "rooms": { "type": "array" },
+        "walls": { "type": "array" },
+        "columns": { "type": "array" },
+        "beams": { "type": "array" },
+        "mepSystems": { "type": "array" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["projectId", "updatedBy", "widthM", "depthM", "wallHeightM", "floors", "rooms", "walls", "columns", "beams", "mepSystems", "updatedAt"]
+    },
+    "RabItem": {
+      "title": "RabItem",
+      "description": "Bill of Quantities (RAB) line item for Civil, Architecture, or MEP.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Persiapan", "Struktur", "Arsitektur", "MEP"]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "volume": { "type": "number" },
+        "unitPriceIdr": { "type": "number" },
+        "totalPriceIdr": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "category", "code", "name", "unit", "volume", "unitPriceIdr", "totalPriceIdr", "createdAt", "updatedAt"]
+    },
+    "ScheduleTask": {
+      "title": "ScheduleTask",
+      "description": "Construction schedule task for Gantt and Kurva-S tracking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "discipline": {
+          "type": "string",
+          "enum": ["Persiapan", "Struktur", "Arsitektur", "MEP"]
+        },
+        "startWeek": { "type": "number" },
+        "durationWeeks": { "type": "number" },
+        "progress": { "type": "number" },
+        "weightPct": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["planned", "in_progress", "done"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "discipline", "startWeek", "durationWeeks", "progress", "weightPct", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectAnnotation": {
+      "title": "ProjectAnnotation",
+      "description": "3D BIM or shopdrawing issue pin and collaboration recommendation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "discipline": {
+          "type": "string",
+          "enum": ["Struktur", "Arsitek", "MEP", "Umum"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "warning", "info"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["bim3d", "shopdrawing"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "recommendation": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "resolved": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authorId", "authorName", "discipline", "severity", "targetType", "title", "detail", "x", "y", "z", "resolved", "createdAt", "updatedAt"]
+    },
+    "JoinedProjectRef": {
+      "title": "JoinedProjectRef",
+      "description": "Reference to a collaborative project joined by a user.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Arsitek", "Sipil", "MEP"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["projectId", "title", "role", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public profile for authenticated AEC users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII storage accessible only by the profile owner."
+    },
+    "/users/{userId}/joinedProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/JoinedProjectRef" },
+      "description": "Projects joined by the user for fast sidebar listing."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ConstructionProject" },
+      "description": "Integrated construction projects with BIM summary, cost, and schedule metadata."
+    },
+    "/projects/{projectId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ProjectMember" },
+      "description": "Authorized project collaborators and discipline roles."
+    },
+    "/projects/{projectId}/bimModel/{modelId}": {
+      "schema": { "$ref": "#/entities/BimModelSnapshot" },
+      "description": "Parametric 3D BIM model geometry synchronized across collaborators."
+    },
+    "/projects/{projectId}/rabItems/{itemId}": {
+      "schema": { "$ref": "#/entities/RabItem" },
+      "description": "RAB (BOQ) work items under a construction project."
+    },
+    "/projects/{projectId}/scheduleTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ScheduleTask" },
+      "description": "Construction schedule tasks and Kurva-S progress weights."
+    },
+    "/projects/{projectId}/annotations/{annotationId}": {
+      "schema": { "$ref": "#/entities/ProjectAnnotation" },
+      "description": "Real-time 3D and shopdrawing correction pins and notes."
+    }
+  }
+}

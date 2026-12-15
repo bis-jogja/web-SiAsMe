@@ -1,0 +1,417 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isProjectOwner(projectId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function isProjectMember(projectId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/projects/$(projectId)/members/$(request.auth.uid));
+    }
+
+    function canAccessProject(projectId) {
+      return isProjectOwner(projectId) || isProjectMember(projectId);
+    }
+
+    function isProjectOpen(projectId) {
+      return exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.status != 'completed';
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'discipline', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'discipline', 'photoUrl', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.discipline in ['Arsitek', 'Sipil', 'MEP', 'Kontraktor', 'Owner'] &&
+        (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJoinedProjectRef(data, projectId) {
+      return data.keys().hasAll(['projectId', 'title', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['projectId', 'title', 'role', 'joinedAt']) &&
+        data.projectId is string && data.projectId == projectId && isValidId(data.projectId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.role in ['Arsitek', 'Sipil', 'MEP'] &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'title', 'buildingType', 'totalAreaM2',
+          'estimatedCostIdr', 'durationWeeks', 'status', 'shareCode',
+          'lightingPreset', 'materialStyle', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'title', 'description', 'buildingType',
+          'totalAreaM2', 'estimatedCostIdr', 'durationWeeks', 'status', 'shareCode',
+          'lightingPreset', 'materialStyle', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == projectId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 1000)) &&
+        data.buildingType is string && data.buildingType.size() >= 1 && data.buildingType.size() <= 80 &&
+        data.totalAreaM2 is number && data.totalAreaM2 >= 0 && data.totalAreaM2 <= 1000000 &&
+        data.estimatedCostIdr is number && data.estimatedCostIdr >= 0 &&
+        data.durationWeeks is number && data.durationWeeks >= 1 && data.durationWeeks <= 520 &&
+        data.status in ['draft', 'active', 'review', 'completed'] &&
+        data.shareCode is string && data.shareCode.size() >= 4 && data.shareCode.size() <= 24 && data.shareCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.lightingPreset in ['golden_hour', 'daylight_studio', 'evening_warm', 'overcast_soft'] &&
+        data.materialStyle is string && data.materialStyle.size() >= 1 && data.materialStyle.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, projectId, memberId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'joinedAt', 'updatedAt']) &&
+        data.uid is string && data.uid == memberId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['Owner', 'Arsitek', 'Sipil', 'MEP'] &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBimModel(data, projectId) {
+      return data.keys().hasAll([
+          'projectId', 'updatedBy', 'widthM', 'depthM', 'wallHeightM',
+          'floors', 'rooms', 'walls', 'columns', 'beams', 'mepSystems', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'projectId', 'updatedBy', 'widthM', 'depthM', 'wallHeightM',
+          'floors', 'rooms', 'walls', 'columns', 'beams', 'mepSystems', 'updatedAt'
+        ]) &&
+        data.projectId is string && data.projectId == projectId &&
+        data.updatedBy is string && data.updatedBy == request.auth.uid &&
+        data.widthM is number && data.widthM > 0 && data.widthM <= 500 &&
+        data.depthM is number && data.depthM > 0 && data.depthM <= 500 &&
+        data.wallHeightM is number && data.wallHeightM >= 2 && data.wallHeightM <= 30 &&
+        data.floors is number && data.floors >= 1 && data.floors <= 60 &&
+        data.rooms is list && data.rooms.size() <= 64 && (data.rooms.size() == 0 || data.rooms[0] is map) &&
+        data.walls is list && data.walls.size() <= 128 && (data.walls.size() == 0 || data.walls[0] is map) &&
+        data.columns is list && data.columns.size() <= 128 && (data.columns.size() == 0 || data.columns[0] is map) &&
+        data.beams is list && data.beams.size() <= 128 && (data.beams.size() == 0 || data.beams[0] is map) &&
+        data.mepSystems is list && data.mepSystems.size() <= 128 && (data.mepSystems.size() == 0 || data.mepSystems[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRabItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'category', 'code', 'name', 'unit',
+          'volume', 'unitPriceIdr', 'totalPriceIdr', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'category', 'code', 'name', 'unit',
+          'volume', 'unitPriceIdr', 'totalPriceIdr', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == itemId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.category in ['Persiapan', 'Struktur', 'Arsitektur', 'MEP'] &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.volume is number && data.volume >= 0 &&
+        data.unitPriceIdr is number && data.unitPriceIdr >= 0 &&
+        data.totalPriceIdr is number && data.totalPriceIdr >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleTask(data, taskId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'discipline', 'startWeek',
+          'durationWeeks', 'progress', 'weightPct', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'discipline', 'startWeek',
+          'durationWeeks', 'progress', 'weightPct', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == taskId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.discipline in ['Persiapan', 'Struktur', 'Arsitektur', 'MEP'] &&
+        data.startWeek is number && data.startWeek >= 1 && data.startWeek <= 520 &&
+        data.durationWeeks is number && data.durationWeeks >= 1 && data.durationWeeks <= 520 &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.weightPct is number && data.weightPct >= 0 && data.weightPct <= 100 &&
+        data.status in ['planned', 'in_progress', 'done'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotation(data, annotationId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'discipline', 'severity',
+          'targetType', 'title', 'detail', 'x', 'y', 'z', 'resolved',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'discipline', 'severity',
+          'targetType', 'title', 'detail', 'recommendation', 'x', 'y', 'z', 'resolved',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == annotationId &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.discipline in ['Struktur', 'Arsitek', 'MEP', 'Umum'] &&
+        data.severity in ['critical', 'warning', 'info'] &&
+        data.targetType in ['bim3d', 'shopdrawing'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 600 &&
+        (!data.keys().hasAny(['recommendation']) || (data.recommendation is string && data.recommendation.size() <= 600)) &&
+        data.x is number && data.y is number && data.z is number &&
+        data.resolved is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Health check / connection verification
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'discipline', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+        allow list: if false;
+        allow create: if isVerifiedUser() && isValidId(userId) && docId == 'info' &&
+          request.auth.uid == userId &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(userId) && docId == 'info' &&
+          request.auth.uid == userId &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /joinedProjects/{projectId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(projectId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(projectId) && request.auth.uid == userId &&
+          isValidJoinedProjectRef(incoming(), projectId) &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          incoming().joinedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(projectId) && request.auth.uid == userId &&
+          isValidJoinedProjectRef(incoming(), projectId) &&
+          incoming().projectId == existing().projectId &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'role']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(projectId) && request.auth.uid == userId;
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) &&
+        (existing().ownerId == request.auth.uid || isProjectMember(projectId));
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        existing().status != 'completed' &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'buildingType', 'totalAreaM2', 'estimatedCostIdr',
+              'durationWeeks', 'status', 'lightingPreset', 'materialStyle', 'updatedAt'
+            ])) ||
+          (isProjectMember(projectId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalAreaM2', 'estimatedCostIdr', 'durationWeeks', 'lightingPreset', 'materialStyle', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(memberId) &&
+          (isProjectOwner(projectId) || request.auth.uid == memberId);
+        allow list: if isSignedIn() && isProjectOwner(projectId);
+        allow create: if isVerifiedUser() && isValidId(projectId) && isValidId(memberId) &&
+          isValidMember(incoming(), projectId, memberId) &&
+          isProjectOpen(projectId) &&
+          (
+            isProjectOwner(projectId) ||
+            (request.auth.uid == memberId && incoming().role in ['Arsitek', 'Sipil', 'MEP'])
+          ) &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(projectId) && isValidId(memberId) &&
+          isValidMember(incoming(), projectId, memberId) &&
+          isProjectOpen(projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().uid == existing().uid &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(memberId) &&
+          (isProjectOwner(projectId) || request.auth.uid == memberId);
+      }
+
+      match /bimModel/{modelId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(modelId) && canAccessProject(projectId);
+        allow list: if false;
+        allow create: if isVerifiedUser() && isValidId(projectId) && modelId == 'current' &&
+          isValidBimModel(incoming(), projectId) &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(projectId) && modelId == 'current' &&
+          isValidBimModel(incoming(), projectId) &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().projectId == existing().projectId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'updatedBy', 'widthM', 'depthM', 'wallHeightM', 'floors',
+            'rooms', 'walls', 'columns', 'beams', 'mepSystems', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(modelId) && isProjectOwner(projectId);
+      }
+
+      match /rabItems/{itemId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(itemId) && canAccessProject(projectId);
+        allow list: if isSignedIn() && canAccessProject(projectId);
+        allow create: if isVerifiedUser() && isValidId(projectId) && isValidId(itemId) &&
+          isValidRabItem(incoming(), itemId) &&
+          incoming().ownerId == request.auth.uid &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(projectId) && isValidId(itemId) &&
+          isValidRabItem(incoming(), itemId) &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'code', 'name', 'unit', 'volume', 'unitPriceIdr', 'totalPriceIdr', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(itemId) &&
+          isProjectOpen(projectId) && canAccessProject(projectId);
+      }
+
+      match /scheduleTasks/{taskId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(taskId) && canAccessProject(projectId);
+        allow list: if isSignedIn() && canAccessProject(projectId);
+        allow create: if isVerifiedUser() && isValidId(projectId) && isValidId(taskId) &&
+          isValidScheduleTask(incoming(), taskId) &&
+          incoming().ownerId == request.auth.uid &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(projectId) && isValidId(taskId) &&
+          isValidScheduleTask(incoming(), taskId) &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'discipline', 'startWeek', 'durationWeeks', 'progress', 'weightPct', 'status', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(taskId) &&
+          isProjectOpen(projectId) && canAccessProject(projectId);
+      }
+
+      match /annotations/{annotationId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(annotationId) && canAccessProject(projectId);
+        allow list: if isSignedIn() && canAccessProject(projectId);
+        allow create: if isVerifiedUser() && isValidId(projectId) && isValidId(annotationId) &&
+          isValidAnnotation(incoming(), annotationId) &&
+          incoming().authorId == request.auth.uid &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(projectId) && isValidId(annotationId) &&
+          isValidAnnotation(incoming(), annotationId) &&
+          isProjectOpen(projectId) &&
+          canAccessProject(projectId) &&
+          incoming().id == existing().id &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (existing().authorId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'discipline', 'severity', 'title', 'detail', 'recommendation', 'resolved', 'updatedAt'
+              ])) ||
+            (canAccessProject(projectId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'recommendation', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(annotationId) &&
+          isProjectOpen(projectId) && (isProjectOwner(projectId) || existing().authorId == request.auth.uid);
+      }
+    }
+  }
+}
