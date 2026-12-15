@@ -32,10 +32,12 @@ import type {
   ConstructionProject,
   Discipline,
   FacadeMotif,
+  FloorFinish,
   LightingPreset,
   ProjectAnnotation,
   RabItem,
   RenderEngine,
+  RoofFinish,
   ScheduleTask,
   WorkspaceTab,
 } from './types/bim';
@@ -87,6 +89,7 @@ function MainApp() {
   const [renderVideoUrl, setRenderVideoUrl] = useState<string | null>(null);
 
   const activeMotif: FacadeMotif = project.facadeMotif || bimModel.facadeMotif || 'stone_teak';
+  const activeRoof: RoofFinish = bimModel.roofFinish || 'standing_seam';
   const isStaticHost =
     typeof window !== 'undefined' &&
     (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:');
@@ -344,14 +347,22 @@ function MainApp() {
     sendWs({ type: 'bim:patch', bimModel: nextBim });
   };
 
+  const handleRoofFinishChange = (rf: RoofFinish) => {
+    const nextBim: BimModelData = { ...bimModel, roofFinish: rf };
+    setBimModel(nextBim);
+    sendWs({ type: 'bim:patch', bimModel: nextBim });
+  };
+
   const handleApplyDesign = (updates: {
     palette?: BimModelData['palette'];
     facadeMotif?: FacadeMotif;
-    primaryFloorFinish?: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber';
+    primaryFloorFinish?: FloorFinish;
+    roofFinish?: RoofFinish;
     lightingPreset?: LightingPreset;
     styleName?: string;
   }) => {
     const nextMotif = updates.facadeMotif || bimModel.facadeMotif || project.facadeMotif || 'stone_teak';
+    const nextRoof = updates.roofFinish || bimModel.roofFinish || 'standing_seam';
     const nextRooms = updates.primaryFloorFinish
       ? bimModel.rooms.map((r) => {
           if (r.type === 'terrace') return { ...r, floorFinish: 'deck_timber' as const };
@@ -364,6 +375,7 @@ function MainApp() {
       ...bimModel,
       palette: updates.palette || bimModel.palette,
       facadeMotif: nextMotif,
+      roofFinish: nextRoof,
       rooms: nextRooms,
     };
     setBimModel(nextBim);
@@ -622,6 +634,8 @@ function MainApp() {
               onChangeLighting={handleLightingChange}
               facadeMotif={activeMotif}
               onChangeFacadeMotif={handleFacadeMotifChange}
+              roofFinish={activeRoof}
+              onChangeRoofFinish={handleRoofFinishChange}
               renderEngine={renderEngine}
               onChangeRenderEngine={setRenderEngine}
               annotations={annotations}
@@ -636,6 +650,7 @@ function MainApp() {
               projectId={project.id}
               bimModel={bimModel}
               facadeMotif={activeMotif}
+              roofFinish={activeRoof}
               lightingPreset={project.lightingPreset}
               onNavigateTab={(tab) => {
                 setActiveTab(tab);

@@ -12,7 +12,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_FREE = 'gemini-4-hydrogen';
+const MODEL_FREE_PRIMARY = 'gemini-4-hydrogen';
+const MODEL_FREE_FALLBACK = 'gemini-3.5-flash-lite';
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -27,6 +28,75 @@ function getAiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand|overloaded|ETIMEDOUT|ECONNRESET|fetch failed/i.test(
+    msg
+  );
+}
+
+function formatGeminiErrorMessage(err: unknown, fallbackText: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (!raw) return fallbackText;
+  let parsedMsg = raw;
+  let code: number | string | undefined;
+  try {
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const obj = JSON.parse(jsonMatch[0]);
+      const inner = obj.error || obj;
+      code = inner.code || inner.status;
+      if (typeof inner.message === 'string') parsedMsg = inner.message;
+    }
+  } catch {
+    // ignore JSON parse errors
+  }
+
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw) || code === 503) {
+    return 'Server AI sedang mengalami lonjakan antrean sementara (503 UNAVAILABLE) setelah percobaan ulang otomatis pada model utama & cadangan. Silakan klik Generate lagi dalam beberapa detik.';
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw) || code === 429) {
+    return 'Kuota permintaan AI per menit tercapai sementara (429). Tunggu sekitar 10–15 detik lalu coba kembali.';
+  }
+  if (/403|PERMISSION_DENIED|API_KEY_INVALID|API key/i.test(raw)) {
+    return 'Kunci API Gemini tidak valid atau belum aktif pada panel Settings > Secrets.';
+  }
+  return parsedMsg || fallbackText;
+}
+
+async function generateContentWithRetry(
+  ai: GoogleGenAI,
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+) {
+  const attempts: Array<{ model: string; delayMs: number }> = [
+    { model: MODEL_FREE_PRIMARY, delayMs: 0 },
+    { model: MODEL_FREE_PRIMARY, delayMs: 1100 },
+    { model: MODEL_FREE_FALLBACK, delayMs: 1800 },
+    { model: MODEL_FREE_FALLBACK, delayMs: 3200 },
+  ];
+
+  let lastErr: unknown;
+  for (const step of attempts) {
+    if (step.delayMs > 0) {
+      const jitter = Math.floor(Math.random() * 350);
+      await new Promise((resolve) => setTimeout(resolve, step.delayMs + jitter));
+    }
+    try {
+      return await ai.models.generateContent({
+        ...request,
+        model: step.model,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientError(err)) {
+        throw err;
+      }
+      console.warn(`[AI Retry] ${step.model} transient error, continuing fallback chain...`);
+    }
+  }
+  throw lastErr;
 }
 
 function stripDataUrlPrefix(base64OrDataUrl: string): { mimeType: string; data: string } {
@@ -93,7 +163,7 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, model: MODEL_FREE });
+    res.json({ ok: true, model: MODEL_FREE_PRIMARY, fallbackModel: MODEL_FREE_FALLBACK });
   });
 
   // 1. 2D Floorplan -> Complete 3D BIM + RAB + Construction Schedule
@@ -122,9 +192,9 @@ async function startServer() {
       }
 
       const instruction = `Anda adalah konsultan senior Arsitektur, Teknik Sipil (Struktur), dan MEP (Mekanikal, Elektrikal, Plumbing) di Indonesia.
-Analisis denah 2D (atau deskripsi bangunan) yang diberikan dan hasilkan model BIM 3D parametrik yang akurat secara spasial dan BEBAS BENTROKAN (clash-free), lengkap dengan:
-1. Tata ruang (rooms) dalam meter dengan koordinat pusat bangunan di (0, 0). Pastikan ruangan tidak tumpang tindih, membentuk denah ortogonal yang rapi dalam bounding box widthM x depthM.
-2. Dinding (walls) dengan segmen ortogonal x1,z1 ke x2,z2 yang tepat menyentuh batas ruangan, tinggi wallHeightM (3.5m per lantai), bukaan pintu (door / sliding_glass) dan jendela (window).
+Analisis denah 2D (atau deskripsi bangunan) yang diberikan secara SUPER PRESISI agar proporsi ruangan, posisi dinding, dan letak pintu/jendela 3D SAMA PERSIS dengan gambar denah 2D:
+1. Tata ruang (rooms) dalam meter dengan koordinat pusat bangunan di (0, 0). Pastikan batas tiap ruangan saling menempel rapat (tanpa tumpang tindih dan tanpa celah kosong) membentuk denah ortogonal yang akurat dalam bounding box widthM x depthM sesuai gambar 2D.
+2. Dinding (walls) dengan segmen ortogonal x1,z1 ke x2,z2 yang tepat mengikuti garis dinding pada denah 2D, tinggi wallHeightM (3.5m per lantai). Letakkan bukaan pintu masuk utama, pintu kamar, pintu geser teras ('door' / 'sliding_glass'), dan jendela ('window') pada offsetRatio (0.12 - 0.88) dan lebar yang persis sama dengan simbol pintu/jendela pada denah 2D. JANGAN menaruh pintu di area yang seharusnya dinding penuh.
 3. Grid kolom struktur beton bertulang / baja (columns) di setiap pertemuan sudut dinding utama dengan tinggi PERSIS sama dengan wallHeightM (3.5m), serta balok struktur (beams) penghubung kolom di elevasi y = wallHeightM - 0.05 (tebal 0.45m, sehingga soffit balok ada di y = wallHeightM - 0.275).
 4. Jalur sistem MEP (mepSystems) WAJIB ORTOGONAL (hanya sejajar sumbu X, Y, atau Z — DILARANG rute diagonal memotong ruangan) dan TIDAK BOLEH MELAYANG atau MENABRAK BALOK:
    - pipa air bersih (plumbing_clean, diameterMm 25): naik dari shaft dinding ke plenum plafon y = wallHeightM - 0.48 (di bawah soffit balok), lalu belok siku 90° mengikuti koridor/dinding basah kamar mandi & dapur dan turun vertikal di dinding ke y = 0.9m.
@@ -138,14 +208,13 @@ Parameter proyek:
 - Nama Proyek: ${projectName}
 - Jumlah Lantai: ${floors}
 - Gaya Arsitektur: ${style}
-- Catatan Tambahan: ${promptDescription || 'Gunakan dimensi proporsional dari gambar denah 2D yang diunggah.'}
+- Catatan Tambahan: ${promptDescription || 'Ekstrak dimensi, posisi ruang, pintu masuk, dan jendela seakurat mungkin dari gambar denah 2D yang diunggah.'}
 
 Kembalikan HANYA JSON sesuai schema.`;
 
       parts.push({ text: instruction });
 
-      const response = await ai.models.generateContent({
-        model: MODEL_FREE,
+      const response = await generateContentWithRetry(ai, {
         contents: { parts },
         config: {
           responseMimeType: 'application/json',
@@ -337,8 +406,8 @@ Kembalikan HANYA JSON sesuai schema.`;
       const parsed = JSON.parse((response.text ?? '{}').trim());
       res.json(parsed);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memproses denah 2D dengan AI.';
-      res.status(500).json({ error: msg });
+      const status = isTransientError(err) ? 503 : 500;
+      res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal memproses denah 2D dengan AI.') });
     }
   });
 
@@ -348,8 +417,7 @@ Kembalikan HANYA JSON sesuai schema.`;
       const { stylePrompt, preferredMotif, preferredFloor, preferredLighting, currentSummary } = req.body ?? {};
       const ai = getAiClient();
 
-      const response = await ai.models.generateContent({
-        model: MODEL_FREE,
+      const response = await generateContentWithRetry(ai, {
         contents: `Anda adalah arsitek dan desainer interior kelas dunia. Rancang spesifikasi desain arsitektur dan material PBR yang persis sesuai keinginan pengguna:
 - Permintaan pengguna: "${stylePrompt || 'Tropis Kontemporer Kayu Jati & Batu Andesit'}"
 - Preferensi Motif Fasad (jika dipilih): ${preferredMotif || 'bebas sesuai gaya'}
@@ -358,8 +426,9 @@ Kembalikan HANYA JSON sesuai schema.`;
 - Konteks bangunan saat ini: ${JSON.stringify(currentSummary || {})}
 
 Pilih nilai yang tepat dari opsi berikut:
-- facadeMotif: 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal'
-- primaryFloorFinish: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber'
+- facadeMotif: 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal' | 'slate_charcoal' | 'wood_cladding' | 'marble_fluted' | 'white_stucco'
+- primaryFloorFinish: 'marble' | 'nero_marble' | 'oak_wood' | 'walnut_wood' | 'herringbone_oak' | 'ceramic_tile' | 'granite_matte' | 'deck_timber'
+- roofFinish: 'standing_seam' | 'terracotta_tile' | 'shingle_dark' | 'concrete_deck'
 - lightingPreset: 'golden_hour' | 'daylight_studio' | 'evening_warm' | 'overcast_soft'
 
 Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone, dan floorAccent serta catatan desain arsitektural dalam Bahasa Indonesia.`,
@@ -371,6 +440,7 @@ Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone
               styleName: { type: Type.STRING },
               facadeMotif: { type: Type.STRING },
               primaryFloorFinish: { type: Type.STRING },
+              roofFinish: { type: Type.STRING },
               lightingPreset: { type: Type.STRING },
               palette: {
                 type: Type.OBJECT,
@@ -389,15 +459,15 @@ Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone
                 items: { type: Type.STRING },
               },
             },
-            required: ['styleName', 'facadeMotif', 'primaryFloorFinish', 'lightingPreset', 'palette', 'designNotes', 'materialSpecs'],
+            required: ['styleName', 'facadeMotif', 'primaryFloorFinish', 'roofFinish', 'lightingPreset', 'palette', 'designNotes', 'materialSpecs'],
           },
         },
       });
 
       res.json(JSON.parse((response.text ?? '{}').trim()));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menghasilkan desain AI.';
-      res.status(500).json({ error: msg });
+      const status = isTransientError(err) ? 503 : 500;
+      res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menghasilkan desain AI.') });
     }
   });
 
@@ -417,8 +487,7 @@ Berikan skema warna hex harmonis untuk wallColor, trimColor, roofColor, woodTone
 Berikan parameter kalibrasi fotorealistik instan (exposure, contrast, warmth, saturation) serta catatan kualitas pencahayaan alami (lux), bayangan, dan refleksi material dalam Bahasa Indonesia yang ringkas dan profesional.`,
       });
 
-      const response = await ai.models.generateContent({
-        model: MODEL_FREE,
+      const response = await generateContentWithRetry(ai, {
         contents: { parts },
         config: {
           responseMimeType: 'application/json',
@@ -447,8 +516,8 @@ Berikan parameter kalibrasi fotorealistik instan (exposure, contrast, warmth, sa
 
       res.json(JSON.parse((response.text ?? '{}').trim()));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menganalisis render instan.';
-      res.status(500).json({ error: msg });
+      const status = isTransientError(err) ? 503 : 500;
+      res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menganalisis render instan.') });
     }
   });
 
@@ -458,8 +527,7 @@ Berikan parameter kalibrasi fotorealistik instan (exposure, contrast, warmth, sa
       const { discipline = 'Semua', question, projectContext } = req.body ?? {};
       const ai = getAiClient();
 
-      const response = await ai.models.generateContent({
-        model: MODEL_FREE,
+      const response = await generateContentWithRetry(ai, {
         contents: `Anda adalah Konsultan Teknik Terpadu (Teknik Sipil/Struktur, Arsitektur, dan MEP) bersertifikat di Indonesia.
 Fokus Disiplin yang diminta: ${discipline}
 Konteks Proyek Aktif: ${JSON.stringify(projectContext || {})}
@@ -494,8 +562,8 @@ Berikan jawaban teknis yang presisi, mudah dipahami oleh kontraktor maupun pemil
 
       res.json(JSON.parse((response.text ?? '{}').trim()));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menghubungi konsultan AI.';
-      res.status(500).json({ error: msg });
+      const status = isTransientError(err) ? 503 : 500;
+      res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal menghubungi konsultan AI.') });
     }
   });
 
@@ -511,8 +579,7 @@ Berikan jawaban teknis yang presisi, mudah dipahami oleh kontraktor maupun pemil
       const cleaned = stripDataUrlPrefix(imageBase64);
       const ai = getAiClient();
 
-      const response = await ai.models.generateContent({
-        model: MODEL_FREE,
+      const response = await generateContentWithRetry(ai, {
         contents: {
           parts: [
             {
@@ -563,8 +630,8 @@ Identifikasi 3 hingga 6 temuan konkret lengkap dengan koordinat posisi pada gamb
 
       res.json(JSON.parse((response.text ?? '{}').trim()));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memeriksa shopdrawing dengan AI.';
-      res.status(500).json({ error: msg });
+      const status = isTransientError(err) ? 503 : 500;
+      res.status(status).json({ error: formatGeminiErrorMessage(err, 'Gagal memeriksa shopdrawing dengan AI.') });
     }
   });
 

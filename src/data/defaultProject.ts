@@ -36,6 +36,7 @@ export const DEFAULT_BIM_MODEL: BimModelData = {
   wallHeightM: 3.5,
   floors: 1,
   facadeMotif: 'stone_teak',
+  roofFinish: 'standing_seam',
   palette: {
     wallColor: '#f1efe9',
     trimColor: '#262b33',

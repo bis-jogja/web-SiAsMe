@@ -4,10 +4,12 @@ import {
   Download,
   FileCheck2,
   Film,
+  Home,
   Image as ImageIcon,
   Loader2,
   MessageSquareCode,
   Palette,
+  RefreshCw,
   Sliders,
   Sparkles,
   Upload,
@@ -19,9 +21,11 @@ import type {
   BimModelData,
   ConstructionProject,
   FacadeMotif,
+  FloorFinish,
   LightingPreset,
   RabItem,
   RenderEngine,
+  RoofFinish,
   ScheduleTask,
   WorkspaceTab,
 } from '../types/bim';
@@ -53,13 +57,45 @@ const MOTIF_OPTIONS: Array<{ id: FacadeMotif; label: string }> = [
   { id: 'board_concrete', label: 'Beton Ekspos Serat' },
   { id: 'brick_terracotta', label: 'Bata Terakota' },
   { id: 'travertine_minimal', label: 'Travertine Minimalis' },
+  { id: 'slate_charcoal', label: 'Batu Sabak Gelap' },
+  { id: 'wood_cladding', label: 'Kisi Kayu Ulin' },
+  { id: 'marble_fluted', label: 'Marmer Fluted Putih' },
+  { id: 'white_stucco', label: 'Stucco Minimalis' },
 ];
 
-const FLOOR_OPTIONS: Array<{ id: 'marble' | 'oak_wood' | 'ceramic_tile'; label: string }> = [
+const VALID_MOTIFS: FacadeMotif[] = MOTIF_OPTIONS.map((m) => m.id);
+
+const FLOOR_OPTIONS: Array<{ id: FloorFinish; label: string }> = [
   { id: 'marble', label: 'Marmer Calacatta' },
-  { id: 'oak_wood', label: 'Parket Kayu Ek' },
+  { id: 'nero_marble', label: 'Marmer Nero Hitam' },
+  { id: 'oak_wood', label: 'Parket Oak Terang' },
+  { id: 'walnut_wood', label: 'Parket Walnut Tua' },
+  { id: 'herringbone_oak', label: 'Parquet Herringbone' },
   { id: 'ceramic_tile', label: 'Terrazzo Geometris' },
+  { id: 'granite_matte', label: 'Granit Matte Abu' },
+  { id: 'deck_timber', label: 'Dek Kayu Tropis' },
 ];
+
+const VALID_FLOORS: FloorFinish[] = [
+  'marble',
+  'nero_marble',
+  'oak_wood',
+  'walnut_wood',
+  'herringbone_oak',
+  'ceramic_tile',
+  'granite_matte',
+  'concrete',
+  'deck_timber',
+];
+
+const ROOF_OPTIONS: Array<{ id: RoofFinish; label: string }> = [
+  { id: 'standing_seam', label: 'Zincalume Seam' },
+  { id: 'terracotta_tile', label: 'Genteng Terakota' },
+  { id: 'shingle_dark', label: 'Sirap Aspal Gelap' },
+  { id: 'concrete_deck', label: 'Dak Beton Flat' },
+];
+
+const VALID_ROOFS: RoofFinish[] = ROOF_OPTIONS.map((r) => r.id);
 
 const LIGHTING_OPTIONS: Array<{ id: LightingPreset; label: string }> = [
   { id: 'golden_hour', label: 'Golden Hour' },
@@ -72,12 +108,14 @@ export const FloorplanAndDesignPanel: React.FC<
   FloorplanGeneratorCardProps & {
     bimModel: BimModelData;
     facadeMotif: FacadeMotif;
+    roofFinish: RoofFinish;
     lightingPreset: LightingPreset;
     onNavigateTab: (tab: WorkspaceTab) => void;
     onApplyDesign: (updates: {
       palette?: BimModelData['palette'];
       facadeMotif?: FacadeMotif;
-      primaryFloorFinish?: 'marble' | 'oak_wood' | 'ceramic_tile' | 'deck_timber';
+      primaryFloorFinish?: FloorFinish;
+      roofFinish?: RoofFinish;
       lightingPreset?: LightingPreset;
       styleName?: string;
     }) => void;
@@ -88,6 +126,7 @@ export const FloorplanAndDesignPanel: React.FC<
   projectId,
   bimModel,
   facadeMotif,
+  roofFinish,
   lightingPreset,
   onNavigateTab,
   onApplyDesign,
@@ -102,7 +141,7 @@ export const FloorplanAndDesignPanel: React.FC<
   const [genError, setGenError] = useState<string | null>(null);
 
   // Custom Design Chooser & Free AI Design Assistant state
-  const [preferredFloor, setPreferredFloor] = useState<'marble' | 'oak_wood' | 'ceramic_tile'>('marble');
+  const [preferredFloor, setPreferredFloor] = useState<FloorFinish>('marble');
   const [designPrompt, setDesignPrompt] = useState('');
   const [designLoading, setDesignLoading] = useState(false);
   const [designResult, setDesignResult] = useState<{
@@ -196,6 +235,13 @@ export const FloorplanAndDesignPanel: React.FC<
 
       const totalCost = rabItems.reduce((acc, r) => acc + r.totalPriceIdr, 0);
 
+      const nextMotif: FacadeMotif = VALID_MOTIFS.includes(data.bimModel?.facadeMotif)
+        ? data.bimModel.facadeMotif
+        : facadeMotif;
+      const nextRoof: RoofFinish = VALID_ROOFS.includes(data.bimModel?.roofFinish)
+        ? data.bimModel.roofFinish
+        : roofFinish;
+
       const nextBim: BimModelData = {
         projectId,
         updatedBy: ownerId,
@@ -203,13 +249,8 @@ export const FloorplanAndDesignPanel: React.FC<
         depthM: Number(data.bimModel?.depthM) || 10,
         wallHeightM: Number(data.bimModel?.wallHeightM) || 3.5,
         floors: Number(data.bimModel?.floors) || floors,
-        facadeMotif:
-          data.bimModel?.facadeMotif === 'stone_teak' ||
-          data.bimModel?.facadeMotif === 'board_concrete' ||
-          data.bimModel?.facadeMotif === 'brick_terracotta' ||
-          data.bimModel?.facadeMotif === 'travertine_minimal'
-            ? data.bimModel.facadeMotif
-            : facadeMotif,
+        facadeMotif: nextMotif,
+        roofFinish: nextRoof,
         palette: data.bimModel?.palette || bimModel.palette,
         rooms: data.bimModel?.rooms || [],
         walls: data.bimModel?.walls || [],
@@ -269,20 +310,17 @@ export const FloorplanAndDesignPanel: React.FC<
           ? data.lightingPreset
           : lightingPreset;
 
-      const validMotif: FacadeMotif =
-        data.facadeMotif === 'stone_teak' ||
-        data.facadeMotif === 'board_concrete' ||
-        data.facadeMotif === 'brick_terracotta' ||
-        data.facadeMotif === 'travertine_minimal'
-          ? data.facadeMotif
-          : facadeMotif;
+      const validMotif: FacadeMotif = VALID_MOTIFS.includes(data.facadeMotif)
+        ? data.facadeMotif
+        : facadeMotif;
 
-      const validFloor =
-        data.primaryFloorFinish === 'marble' ||
-        data.primaryFloorFinish === 'oak_wood' ||
-        data.primaryFloorFinish === 'ceramic_tile'
-          ? data.primaryFloorFinish
-          : preferredFloor;
+      const validFloor: FloorFinish = VALID_FLOORS.includes(data.primaryFloorFinish)
+        ? data.primaryFloorFinish
+        : preferredFloor;
+
+      const validRoof: RoofFinish = VALID_ROOFS.includes(data.roofFinish)
+        ? data.roofFinish
+        : roofFinish;
 
       setPreferredFloor(validFloor);
 
@@ -290,6 +328,7 @@ export const FloorplanAndDesignPanel: React.FC<
         palette: data.palette,
         facadeMotif: validMotif,
         primaryFloorFinish: validFloor,
+        roofFinish: validRoof,
         lightingPreset: validLighting,
         styleName: data.styleName,
       });
@@ -299,21 +338,22 @@ export const FloorplanAndDesignPanel: React.FC<
         materialSpecs: data.materialSpecs || [],
       });
     } catch {
-      // Static GitHub Pages fallback so design customization still applies instantaneously
+      // Static GitHub Pages or temporary traffic fallback so design customization still applies instantaneously
       const fallbackStyle = customPrompt || `Konsep ${facadeMotif.replace('_', ' ')}`;
       onApplyDesign({
         facadeMotif,
         primaryFloorFinish: preferredFloor,
+        roofFinish,
         lightingPreset,
         styleName: fallbackStyle,
       });
       setDesignResult({
         styleName: fallbackStyle,
-        designNotes: 'Kombinasi material PBR (fasad, lantai, pencahayaan) telah diterapkan langsung ke model 3D.',
+        designNotes: 'Kombinasi material PBR (fasad, lantai, atap, pencahayaan) telah diterapkan langsung ke model 3D.',
         materialSpecs: [
           `Fasad: ${MOTIF_OPTIONS.find((m) => m.id === facadeMotif)?.label || facadeMotif}`,
           `Lantai Utama: ${FLOOR_OPTIONS.find((f) => f.id === preferredFloor)?.label || preferredFloor}`,
-          `Atmosfer Cahaya: ${LIGHTING_OPTIONS.find((l) => l.id === lightingPreset)?.label || lightingPreset}`,
+          `Atap: ${ROOF_OPTIONS.find((r) => r.id === roofFinish)?.label || roofFinish}`,
         ],
       });
     } finally {
@@ -497,8 +537,17 @@ export const FloorplanAndDesignPanel: React.FC<
           </div>
 
           {genError && (
-            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-              {genError}
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 flex items-center justify-between gap-3 text-xs text-red-700">
+              <span>{genError}</span>
+              <button
+                type="button"
+                onClick={handleGenerateFrom2D}
+                disabled={generating}
+                className="px-2.5 py-1.5 rounded-md bg-red-700 hover:bg-red-800 text-white font-medium flex items-center gap-1 shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Coba Lagi
+              </button>
             </div>
           )}
         </div>
@@ -509,10 +558,10 @@ export const FloorplanAndDesignPanel: React.FC<
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Pilihan Desain Sesuai Keinginan Anda (AI Gratis)
+                  Pilihan Desain & Pustaka Material PBR (AI Gratis)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Atur motif fasad, material lantai, atmosfer cahaya, atau minta AI merancang konsep khusus.
+                  Pilih dari 8 motif fasad, 8 lantai PBR, 4 atap, dan atmosfer cahaya atau deskripsikan konsep Anda.
                 </p>
               </div>
               <Sparkles className="w-4 h-4 text-blue-700 shrink-0" />
@@ -522,7 +571,7 @@ export const FloorplanAndDesignPanel: React.FC<
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <div className="text-[11px] font-medium text-slate-600 mb-1.5 flex items-center gap-1">
-                  <Building2 className="w-3 h-3" /> Motif Dinding & Fasad
+                  <Building2 className="w-3 h-3" /> Motif Dinding & Fasad (8 Pilihan)
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {MOTIF_OPTIONS.map((m) => (
@@ -530,7 +579,7 @@ export const FloorplanAndDesignPanel: React.FC<
                       key={m.id}
                       type="button"
                       onClick={() => onApplyDesign({ facadeMotif: m.id })}
-                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border ${
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border truncate ${
                         facadeMotif === m.id
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -540,48 +589,70 @@ export const FloorplanAndDesignPanel: React.FC<
                     </button>
                   ))}
                 </div>
+
+                <div className="text-[11px] font-medium text-slate-600 mt-2.5 mb-1.5 flex items-center gap-1">
+                  <Home className="w-3 h-3" /> Material Atap (4 Pilihan)
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ROOF_OPTIONS.map((rf) => (
+                    <button
+                      key={rf.id}
+                      type="button"
+                      onClick={() => onApplyDesign({ roofFinish: rf.id })}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border truncate ${
+                        roofFinish === rf.id
+                          ? 'bg-rose-700 text-white border-rose-700'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {rf.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
                 <div className="text-[11px] font-medium text-slate-600 mb-1.5">
-                  Material Lantai & Pencahayaan
+                  Material Lantai PBR (8 Pilihan)
                 </div>
-                <div className="space-y-1.5">
-                  <div className="flex gap-1">
-                    {FLOOR_OPTIONS.map((fl) => (
-                      <button
-                        key={fl.id}
-                        type="button"
-                        onClick={() => {
-                          setPreferredFloor(fl.id);
-                          onApplyDesign({ primaryFloorFinish: fl.id });
-                        }}
-                        className={`flex-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors border truncate ${
-                          preferredFloor === fl.id
-                            ? 'bg-blue-700 text-white border-blue-700'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {fl.label.split(' ')[0]}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {LIGHTING_OPTIONS.map((li) => (
-                      <button
-                        key={li.id}
-                        type="button"
-                        onClick={() => onApplyDesign({ lightingPreset: li.id })}
-                        className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors border truncate ${
-                          lightingPreset === li.id
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {li.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FLOOR_OPTIONS.map((fl) => (
+                    <button
+                      key={fl.id}
+                      type="button"
+                      onClick={() => {
+                        setPreferredFloor(fl.id);
+                        onApplyDesign({ primaryFloorFinish: fl.id });
+                      }}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border truncate ${
+                        preferredFloor === fl.id
+                          ? 'bg-blue-700 text-white border-blue-700'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {fl.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-[11px] font-medium text-slate-600 mt-2.5 mb-1.5">
+                  Atmosfer Pencahayaan
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {LIGHTING_OPTIONS.map((li) => (
+                    <button
+                      key={li.id}
+                      type="button"
+                      onClick={() => onApplyDesign({ lightingPreset: li.id })}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-left transition-colors border truncate ${
+                        lightingPreset === li.id
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {li.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -593,6 +664,10 @@ export const FloorplanAndDesignPanel: React.FC<
                 'Japandi Minimalis Oak Terang & Travertine',
                 'Industrial Beton Ekspos & Baja Hitam',
                 'Mediterania Bata Terakota Hangat',
+                'Neo-Klasik Marmer Hitam Nero & Kuningan',
+                'Villa Tropis Kayu Ulin & Herringbone',
+                'Minimalis Skandinavia Stucco & Oak',
+                'Kontemporer Marmer Fluted Putih',
               ].map((preset) => (
                 <button
                   key={preset}
@@ -839,7 +914,7 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
                   }}
                 />
               ) : null}
-              {!isVideo && vignette > 0 && (
+              {vignette > 0 && (
                 <div
                   className="pointer-events-none absolute inset-0 rounded-lg"
                   style={{

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import type { FacadeMotif, RoofFinish } from '../types/bim';
 
-export type FacadeMotif = 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal';
+export type { FacadeMotif, RoofFinish };
 
 export interface ProceduralMaterialSet {
   wall: THREE.MeshStandardMaterial;
@@ -9,12 +10,19 @@ export interface ProceduralMaterialSet {
   roof: THREE.MeshPhysicalMaterial;
   wood: THREE.MeshStandardMaterial;
   marble: THREE.MeshPhysicalMaterial;
+  neroMarble: THREE.MeshPhysicalMaterial;
   oak: THREE.MeshStandardMaterial;
+  walnut: THREE.MeshStandardMaterial;
+  herringbone: THREE.MeshStandardMaterial;
   ceramic: THREE.MeshPhysicalMaterial;
+  graniteMatte: THREE.MeshStandardMaterial;
   deck: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
   grass: THREE.MeshStandardMaterial;
   paver: THREE.MeshStandardMaterial;
+  asphalt: THREE.MeshStandardMaterial;
+  gravel: THREE.MeshStandardMaterial;
+  hedgeLeaf: THREE.MeshPhysicalMaterial;
   steel: THREE.MeshPhysicalMaterial;
   brass: THREE.MeshPhysicalMaterial;
   glass: THREE.MeshPhysicalMaterial;
@@ -241,7 +249,8 @@ export function createProceduralMaterials(
     woodTone?: string;
     floorAccent?: string;
   },
-  facadeMotif: FacadeMotif = 'stone_teak'
+  facadeMotif: FacadeMotif = 'stone_teak',
+  roofFinish: RoofFinish = 'standing_seam'
 ): ProceduralMaterialSet {
   const textures: THREE.Texture[] = [];
 
@@ -317,37 +326,41 @@ export function createProceduralMaterials(
   );
   textures.push(oakSet.map, oakSet.normalMap, oakSet.roughnessMap);
 
-  // 2. Calacatta Gold Architectural Marble (Multi-Layer Veins + AO Grout)
+  // 2. Calacatta Gold & Grey Veined Polished Marble Slabs
   const marbleSet = makePairedTexture(
     512,
     (ctx, s) => {
-      ctx.fillStyle = '#f5f2eb';
+      ctx.fillStyle = '#f4f1eb';
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 24; i++) {
-        const x = hash2d(i, 1) * s;
-        const y = hash2d(i, 2) * s;
-        const rad = 40 + hash2d(i, 3) * 110;
-        const grad = ctx.createRadialGradient(x, y, 4, x, y, rad);
-        grad.addColorStop(0, 'rgba(210, 200, 186, 0.28)');
-        grad.addColorStop(1, 'rgba(245, 242, 235, 0)');
+      // Soft cloudy mineral undertones
+      for (let i = 0; i < 40; i++) {
+        const x = hash2d(i, 3) * s;
+        const y = hash2d(i, 9) * s;
+        const rad = 45 + hash2d(i, 15) * 90;
+        const grad = ctx.createRadialGradient(x, y, 2, x, y, rad);
+        grad.addColorStop(0, 'rgba(220, 214, 205, 0.24)');
+        grad.addColorStop(1, 'rgba(244, 241, 235, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, s, s);
       }
-      for (let v = 0; v < 22; v++) {
-        ctx.strokeStyle = v % 3 === 0 ? 'rgba(176, 144, 98, 0.36)' : 'rgba(118, 122, 128, 0.28)';
-        ctx.lineWidth = v % 5 === 0 ? 2.6 : 1.0;
+      // Crisp Calacatta primary & secondary veining
+      for (let v = 0; v < 18; v++) {
+        ctx.strokeStyle =
+          v % 4 === 0 ? 'rgba(182, 146, 92, 0.34)' : 'rgba(128, 132, 138, 0.32)';
+        ctx.lineWidth = v % 3 === 0 ? 2.2 : 1.0;
         ctx.beginPath();
-        let x = hash2d(v, 9) * s;
+        let x = hash2d(v, 22) * s;
         let y = 0;
         ctx.moveTo(x, y);
-        for (let step = 0; step < 18; step++) {
-          y += s / 18;
-          x += (hash2d(v, step + 20) - 0.45) * 40;
+        for (let step = 0; step < 16; step++) {
+          y += s / 16;
+          x += (hash2d(v, step + 40) - 0.48) * 38;
           ctx.lineTo(x, y);
         }
         ctx.stroke();
       }
-      ctx.strokeStyle = 'rgba(130, 126, 118, 0.48)';
+      // Crisp 60x60cm slab grout lines
+      ctx.strokeStyle = 'rgba(185, 180, 172, 0.7)';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(1, 1, s / 2 - 2, s / 2 - 2);
       ctx.strokeRect(s / 2 + 1, 1, s / 2 - 2, s / 2 - 2);
@@ -357,19 +370,145 @@ export function createProceduralMaterials(
     (ctx, s) => {
       ctx.fillStyle = '#383838';
       ctx.fillRect(0, 0, s, s);
-      ctx.strokeStyle = '#e5e5e5';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#cfcfcf';
+      ctx.lineWidth = 3;
       ctx.strokeRect(0, 0, s / 2, s / 2);
       ctx.strokeRect(s / 2, 0, s / 2, s / 2);
       ctx.strokeRect(0, s / 2, s / 2, s / 2);
       ctx.strokeRect(s / 2, s / 2, s / 2, s / 2);
     },
-    4,
-    4,
-    1.35,
+    3.5,
+    3.5,
+    1.15,
     maxAnisotropy
   );
   textures.push(marbleSet.map, marbleSet.normalMap, marbleSet.roughnessMap);
+
+  // 2b. Nero Marquina Luxury Black Marble
+  const neroMarbleSet = makePairedTexture(
+    512,
+    (ctx, s) => {
+      ctx.fillStyle = '#181a1f';
+      ctx.fillRect(0, 0, s, s);
+      for (let v = 0; v < 18; v++) {
+        ctx.strokeStyle = v % 3 === 0 ? 'rgba(218, 178, 108, 0.55)' : 'rgba(235, 240, 248, 0.42)';
+        ctx.lineWidth = v % 4 === 0 ? 2.4 : 1.0;
+        ctx.beginPath();
+        let x = hash2d(v, 14) * s;
+        let y = 0;
+        ctx.moveTo(x, y);
+        for (let step = 0; step < 16; step++) {
+          y += s / 16;
+          x += (hash2d(v, step + 30) - 0.48) * 44;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(1, 1, s / 2 - 2, s / 2 - 2);
+      ctx.strokeRect(s / 2 + 1, 1, s / 2 - 2, s / 2 - 2);
+      ctx.strokeRect(1, s / 2 + 1, s / 2 - 2, s / 2 - 2);
+      ctx.strokeRect(s / 2 + 1, s / 2 + 1, s / 2 - 2, s / 2 - 2);
+    },
+    (ctx, s) => {
+      ctx.fillStyle = '#303030';
+      ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = '#d4d4d4';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(0, 0, s / 2, s / 2);
+      ctx.strokeRect(s / 2, 0, s / 2, s / 2);
+      ctx.strokeRect(0, s / 2, s / 2, s / 2);
+      ctx.strokeRect(s / 2, s / 2, s / 2, s / 2);
+    },
+    3.5,
+    3.5,
+    1.15,
+    maxAnisotropy
+  );
+  textures.push(neroMarbleSet.map, neroMarbleSet.normalMap, neroMarbleSet.roughnessMap);
+
+  // 2c. Herringbone Luxury Parquet Wood
+  const herringboneSet = makePairedTexture(
+    512,
+    (ctx, s) => {
+      ctx.fillStyle = '#9c6e42';
+      ctx.fillRect(0, 0, s, s);
+      const cell = s / 8;
+      for (let r = -2; r < 10; r++) {
+        for (let c = -2; c < 10; c++) {
+          const cx = c * cell;
+          const cy = r * cell;
+          const dir = (r + c) % 2 === 0;
+          const tone = Math.round((hash2d(c + 5, r + 5) - 0.5) * 26);
+          ctx.save();
+          ctx.translate(cx + cell / 2, cy + cell / 2);
+          ctx.rotate(dir ? Math.PI / 4 : -Math.PI / 4);
+          ctx.fillStyle = `rgb(${156 + tone}, ${110 + tone}, ${66 + tone})`;
+          ctx.fillRect(-cell * 0.68, -cell * 0.24, cell * 1.36, cell * 0.48);
+          ctx.strokeStyle = 'rgba(54, 30, 12, 0.35)';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(-cell * 0.68, -cell * 0.24, cell * 1.36, cell * 0.48);
+          ctx.restore();
+        }
+      }
+    },
+    (ctx, s) => {
+      ctx.fillStyle = '#a8a8a8';
+      ctx.fillRect(0, 0, s, s);
+      const cell = s / 8;
+      for (let r = -2; r < 10; r++) {
+        for (let c = -2; c < 10; c++) {
+          const dir = (r + c) % 2 === 0;
+          ctx.save();
+          ctx.translate(c * cell + cell / 2, r * cell + cell / 2);
+          ctx.rotate(dir ? Math.PI / 4 : -Math.PI / 4);
+          ctx.strokeStyle = '#202020';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(-cell * 0.68, -cell * 0.24, cell * 1.36, cell * 0.48);
+          ctx.restore();
+        }
+      }
+    },
+    4,
+    4,
+    1.9,
+    maxAnisotropy
+  );
+  textures.push(herringboneSet.map, herringboneSet.normalMap, herringboneSet.roughnessMap);
+
+  // 2d. Contemporary Matte Charcoal Granite Floor (60x120)
+  const graniteSet = makePairedTexture(
+    512,
+    (ctx, s) => {
+      ctx.fillStyle = '#535861';
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 3200; i++) {
+        const x = hash2d(i, 41) * s;
+        const y = hash2d(i, 43) * s;
+        const v = Math.round(70 + hash2d(i, 47) * 58);
+        ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.45)`;
+        ctx.fillRect(x, y, 2.5, 2.5);
+      }
+      ctx.strokeStyle = 'rgba(32, 36, 42, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(1, 1, s / 2 - 2, s - 2);
+      ctx.strokeRect(s / 2 + 1, 1, s / 2 - 2, s - 2);
+    },
+    (ctx, s) => {
+      ctx.fillStyle = '#9e9e9e';
+      ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = '#222222';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(0, 0, s / 2, s);
+      ctx.strokeRect(s / 2, 0, s / 2, s);
+    },
+    3,
+    3,
+    1.2,
+    maxAnisotropy
+  );
+  textures.push(graniteSet.map, graniteSet.normalMap, graniteSet.roughnessMap);
 
   // 3. Geometric Terrazzo Bathroom Tile
   const ceramicSet = makePairedTexture(
@@ -468,7 +607,7 @@ export function createProceduralMaterials(
   );
   textures.push(deckSet.map, deckSet.normalMap, deckSet.roughnessMap);
 
-  // 5. Exterior Architectural Facade Motif (Switchable with micro-weathering)
+  // 5. Exterior Architectural Facade Motif (8 Rich PBR Options)
   const facadeSet = makePairedTexture(
     512,
     (ctx, s) => {
@@ -531,7 +670,58 @@ export function createProceduralMaterials(
             }
           }
         }
+      } else if (facadeMotif === 'slate_charcoal') {
+        ctx.fillStyle = '#252930';
+        ctx.fillRect(0, 0, s, s);
+        const rows = 12;
+        const sh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          let cursor = 0;
+          let step = 0;
+          while (cursor < s) {
+            const w = 52 + Math.round(hash2d(step, r + 9) * 76);
+            const tone = Math.round((hash2d(r + 2, step) - 0.5) * 22);
+            ctx.fillStyle = `rgb(${40 + tone}, ${44 + tone}, ${52 + tone})`;
+            ctx.fillRect(cursor + 1, r * sh + 1, Math.min(w - 2, s - cursor - 1), sh - 2);
+            cursor += w;
+            step++;
+          }
+        }
+      } else if (facadeMotif === 'wood_cladding') {
+        ctx.fillStyle = '#5c381f';
+        ctx.fillRect(0, 0, s, s);
+        const slats = 16;
+        const sw = s / slats;
+        for (let i = 0; i < slats; i++) {
+          const d = Math.round((hash2d(i, 12) - 0.5) * 26);
+          ctx.fillStyle = `rgb(${128 + d}, ${78 + d}, ${42 + d})`;
+          ctx.fillRect(i * sw + 2, 0, sw - 5, s);
+          ctx.fillStyle = '#231309';
+          ctx.fillRect((i + 1) * sw - 3, 0, 3, s);
+        }
+      } else if (facadeMotif === 'marble_fluted') {
+        ctx.fillStyle = '#edeae4';
+        ctx.fillRect(0, 0, s, s);
+        const flutes = 18;
+        const fw = s / flutes;
+        for (let i = 0; i < flutes; i++) {
+          const g = ctx.createLinearGradient(i * fw, 0, (i + 1) * fw, 0);
+          g.addColorStop(0, '#cfc9be');
+          g.addColorStop(0.45, '#f8f6f2');
+          g.addColorStop(1, '#d6d0c4');
+          ctx.fillStyle = g;
+          ctx.fillRect(i * fw, 0, fw, s);
+        }
+      } else if (facadeMotif === 'white_stucco') {
+        ctx.fillStyle = '#f6f4ef';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 1600; i++) {
+          const d = Math.round((hash2d(i, 31) - 0.5) * 10);
+          ctx.fillStyle = `rgba(${242 + d}, ${240 + d}, ${234 + d}, 0.5)`;
+          ctx.fillRect(hash2d(i, 2) * s, hash2d(i, 5) * s, 8, 5);
+        }
       } else {
+        // stone_teak
         ctx.fillStyle = '#474c52';
         ctx.fillRect(0, 0, s, s);
         const rows = 14;
@@ -551,9 +741,22 @@ export function createProceduralMaterials(
       }
     },
     (ctx, s) => {
+      if (facadeMotif === 'wood_cladding' || facadeMotif === 'marble_fluted') {
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, s, s);
+        const cols = facadeMotif === 'wood_cladding' ? 16 : 18;
+        const cw = s / cols;
+        for (let i = 0; i < cols; i++) {
+          ctx.fillStyle = '#d4d4d4';
+          ctx.fillRect(i * cw + 2, 0, cw - 4, s);
+          ctx.fillStyle = '#202020';
+          ctx.fillRect((i + 1) * cw - 3, 0, 3, s);
+        }
+        return;
+      }
       ctx.fillStyle = '#909090';
       ctx.fillRect(0, 0, s, s);
-      const rows = facadeMotif === 'travertine_minimal' ? 6 : facadeMotif === 'board_concrete' ? 10 : 14;
+      const rows = facadeMotif === 'white_stucco' ? 2 : facadeMotif === 'travertine_minimal' ? 6 : facadeMotif === 'board_concrete' ? 10 : 14;
       const sh = s / rows;
       for (let r = 0; r < rows; r++) {
         const shade = Math.round(130 + (hash2d(r, 2) - 0.5) * 75);
@@ -565,7 +768,7 @@ export function createProceduralMaterials(
     },
     2,
     2,
-    3.5,
+    facadeMotif === 'white_stucco' ? 0.9 : 3.5,
     maxAnisotropy
   );
   textures.push(facadeSet.map, facadeSet.normalMap, facadeSet.roughnessMap);
@@ -606,30 +809,79 @@ export function createProceduralMaterials(
   );
   textures.push(wallSet.map, wallSet.normalMap, wallSet.roughnessMap);
 
-  // 7. Standing-Seam Zinc Roof
+  // 7. Roof Material Finish (4 Architectural Roof Types)
   const roofSet = makePairedTexture(
     256,
     (ctx, s) => {
-      const base = new THREE.Color(palette?.roofColor || '#2a303a');
-      ctx.fillStyle = `#${base.getHexString()}`;
-      ctx.fillRect(0, 0, s, s);
-      const seams = 8;
-      const sw = s / seams;
-      for (let i = 0; i < seams; i++) {
-        ctx.fillStyle = 'rgba(255,255,255,0.09)';
-        ctx.fillRect(i * sw, 0, 3, s);
-        ctx.fillStyle = 'rgba(0,0,0,0.28)';
-        ctx.fillRect(i * sw + 3, 0, 3, s);
+      if (roofFinish === 'terracotta_tile') {
+        ctx.fillStyle = '#a34c33';
+        ctx.fillRect(0, 0, s, s);
+        const cols = 8;
+        const rows = 8;
+        const cw = s / cols;
+        const rh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const d = Math.round((hash2d(c, r) - 0.5) * 26);
+            ctx.fillStyle = `rgb(${168 + d}, ${78 + Math.round(d * 0.6)}, ${52 + Math.round(d * 0.4)})`;
+            ctx.fillRect(c * cw + 1, r * rh + 1, cw - 2, rh - 2);
+            ctx.fillStyle = 'rgba(38, 16, 10, 0.35)';
+            ctx.fillRect(c * cw, (r + 1) * rh - 3, cw, 3);
+          }
+        }
+      } else if (roofFinish === 'shingle_dark') {
+        ctx.fillStyle = '#252830';
+        ctx.fillRect(0, 0, s, s);
+        const rows = 10;
+        const rh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < 6; c++) {
+            const d = Math.round((hash2d(c + 3, r) - 0.5) * 18);
+            ctx.fillStyle = `rgb(${38 + d}, ${42 + d}, ${48 + d})`;
+            ctx.fillRect((c * s) / 6 + 1, r * rh + 1, s / 6 - 2, rh - 2);
+          }
+        }
+      } else if (roofFinish === 'concrete_deck') {
+        ctx.fillStyle = '#8b9199';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 800; i++) {
+          const v = Math.round(132 + (hash2d(i, 5) - 0.5) * 28);
+          ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+          ctx.fillRect(hash2d(i, 1) * s, hash2d(i, 2) * s, 5, 5);
+        }
+      } else {
+        const base = new THREE.Color(palette?.roofColor || '#2a303a');
+        ctx.fillStyle = `#${base.getHexString()}`;
+        ctx.fillRect(0, 0, s, s);
+        const seams = 8;
+        const sw = s / seams;
+        for (let i = 0; i < seams; i++) {
+          ctx.fillStyle = 'rgba(255,255,255,0.09)';
+          ctx.fillRect(i * sw, 0, 3, s);
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.fillRect(i * sw + 3, 0, 3, s);
+        }
       }
     },
     (ctx, s) => {
       ctx.fillStyle = '#787878';
       ctx.fillRect(0, 0, s, s);
-      const seams = 8;
-      const sw = s / seams;
-      for (let i = 0; i < seams; i++) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(i * sw, 0, 5, s);
+      if (roofFinish === 'terracotta_tile') {
+        const rows = 8;
+        const rh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          ctx.fillStyle = '#d4d4d4';
+          ctx.fillRect(0, r * rh + 2, s, rh - 4);
+          ctx.fillStyle = '#242424';
+          ctx.fillRect(0, (r + 1) * rh - 3, s, 3);
+        }
+      } else {
+        const seams = 8;
+        const sw = s / seams;
+        for (let i = 0; i < seams; i++) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(i * sw, 0, 5, s);
+        }
       }
     },
     6,
@@ -638,6 +890,70 @@ export function createProceduralMaterials(
     maxAnisotropy
   );
   textures.push(roofSet.map, roofSet.normalMap, roofSet.roughnessMap);
+
+  // 7b. Neighborhood Asphalt Street & Garden Pebble Gravel
+  const asphaltSet = makePairedTexture(
+    256,
+    (ctx, s) => {
+      ctx.fillStyle = '#333840';
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 3600; i++) {
+        const v = Math.round(40 + hash2d(i, 61) * 34);
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+        ctx.fillRect(hash2d(i, 62) * s, hash2d(i, 63) * s, 2, 2);
+      }
+    },
+    (ctx, s) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 3000; i++) {
+        const v = Math.round(90 + hash2d(i, 64) * 110);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(hash2d(i, 65) * s, hash2d(i, 66) * s, 2, 2);
+      }
+    },
+    6,
+    2,
+    1.6,
+    maxAnisotropy
+  );
+  textures.push(asphaltSet.map, asphaltSet.normalMap, asphaltSet.roughnessMap);
+
+  const gravelSet = makePairedTexture(
+    256,
+    (ctx, s) => {
+      ctx.fillStyle = '#9b968d';
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 650; i++) {
+        const gx = hash2d(i, 71) * s;
+        const gy = hash2d(i, 72) * s;
+        const r = 3 + hash2d(i, 73) * 5;
+        const v = Math.round(135 + (hash2d(i, 74) - 0.5) * 65);
+        ctx.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+        ctx.beginPath();
+        ctx.ellipse(gx, gy, r, r * 0.78, hash2d(i, 75) * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    (ctx, s) => {
+      ctx.fillStyle = '#505050';
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 650; i++) {
+        const gx = hash2d(i, 71) * s;
+        const gy = hash2d(i, 72) * s;
+        const r = 3 + hash2d(i, 73) * 5;
+        ctx.fillStyle = '#dcdcdc';
+        ctx.beginPath();
+        ctx.arc(gx, gy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    4,
+    4,
+    2.4,
+    maxAnisotropy
+  );
+  textures.push(gravelSet.map, gravelSet.normalMap, gravelSet.roughnessMap);
 
   // 8. Lush Organic Tropical Grass Lawn with FBM Soil/Moss Variation
   const grassSet = makePairedTexture(
@@ -1138,9 +1454,9 @@ export function createProceduralMaterials(
     map: roofSet.map,
     normalMap: roofSet.normalMap,
     normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.4,
-    metalness: 0.62,
-    clearcoat: 0.28,
+    roughness: roofFinish === 'standing_seam' ? 0.38 : roofFinish === 'terracotta_tile' ? 0.62 : 0.78,
+    metalness: roofFinish === 'standing_seam' ? 0.62 : 0.04,
+    clearcoat: roofFinish === 'terracotta_tile' ? 0.22 : roofFinish === 'standing_seam' ? 0.28 : 0.06,
   });
 
   const wood = new THREE.MeshStandardMaterial({
@@ -1165,6 +1481,18 @@ export function createProceduralMaterials(
     envMapIntensity: 1.35,
   });
 
+  const neroMarble = new THREE.MeshPhysicalMaterial({
+    map: neroMarbleSet.map,
+    normalMap: neroMarbleSet.normalMap,
+    normalScale: new THREE.Vector2(0.48, 0.48),
+    roughnessMap: neroMarbleSet.roughnessMap,
+    roughness: 0.2,
+    metalness: 0.05,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.55,
+  });
+
   const oak = new THREE.MeshStandardMaterial({
     map: oakSet.map,
     normalMap: oakSet.normalMap,
@@ -1172,6 +1500,25 @@ export function createProceduralMaterials(
     roughnessMap: oakSet.roughnessMap,
     roughness: 0.5,
     metalness: 0.03,
+  });
+
+  const walnut = new THREE.MeshStandardMaterial({
+    color: 0x69452c,
+    map: oakSet.map,
+    normalMap: oakSet.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: oakSet.roughnessMap,
+    roughness: 0.44,
+    metalness: 0.04,
+  });
+
+  const herringbone = new THREE.MeshStandardMaterial({
+    map: herringboneSet.map,
+    normalMap: herringboneSet.normalMap,
+    normalScale: new THREE.Vector2(0.88, 0.88),
+    roughnessMap: herringboneSet.roughnessMap,
+    roughness: 0.46,
+    metalness: 0.04,
   });
 
   const ceramic = new THREE.MeshPhysicalMaterial({
@@ -1182,6 +1529,15 @@ export function createProceduralMaterials(
     roughness: 0.36,
     metalness: 0.04,
     clearcoat: 0.55,
+  });
+
+  const graniteMatte = new THREE.MeshStandardMaterial({
+    map: graniteSet.map,
+    normalMap: graniteSet.normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: graniteSet.roughnessMap,
+    roughness: 0.62,
+    metalness: 0.06,
   });
 
   const deck = new THREE.MeshStandardMaterial({
@@ -1216,6 +1572,32 @@ export function createProceduralMaterials(
     normalScale: new THREE.Vector2(0.85, 0.85),
     roughness: 0.8,
     metalness: 0.02,
+  });
+
+  const asphalt = new THREE.MeshStandardMaterial({
+    map: asphaltSet.map,
+    normalMap: asphaltSet.normalMap,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+
+  const gravel = new THREE.MeshStandardMaterial({
+    map: gravelSet.map,
+    normalMap: gravelSet.normalMap,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+
+  const hedgeLeaf = new THREE.MeshPhysicalMaterial({
+    map: canopyLeafSet.map,
+    normalMap: canopyLeafSet.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.68,
+    metalness: 0.02,
+    sheen: 0.3,
+    sheenColor: new THREE.Color(0x6fa446),
   });
 
   const steel = new THREE.MeshPhysicalMaterial({
@@ -1412,12 +1794,19 @@ export function createProceduralMaterials(
     roof,
     wood,
     marble,
+    neroMarble,
     oak,
+    walnut,
+    herringbone,
     ceramic,
+    graniteMatte,
     deck,
     concrete,
     grass,
     paver,
+    asphalt,
+    gravel,
+    hedgeLeaf,
     steel,
     brass,
     glass,
@@ -1449,12 +1838,19 @@ export function createProceduralMaterials(
     roof,
     wood,
     marble,
+    neroMarble,
     oak,
+    walnut,
+    herringbone,
     ceramic,
+    graniteMatte,
     deck,
     concrete,
     grass,
     paver,
+    asphalt,
+    gravel,
+    hedgeLeaf,
     steel,
     brass,
     glass,

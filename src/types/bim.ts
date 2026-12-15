@@ -1,7 +1,26 @@
 export type Discipline = 'Arsitek' | 'Sipil' | 'MEP' | 'Kontraktor' | 'Owner';
 export type WorkCategory = 'Persiapan' | 'Struktur' | 'Arsitektur' | 'MEP';
 export type LightingPreset = 'golden_hour' | 'daylight_studio' | 'evening_warm' | 'overcast_soft';
-export type FacadeMotif = 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal';
+export type FacadeMotif =
+  | 'stone_teak'
+  | 'board_concrete'
+  | 'brick_terracotta'
+  | 'travertine_minimal'
+  | 'slate_charcoal'
+  | 'wood_cladding'
+  | 'marble_fluted'
+  | 'white_stucco';
+export type FloorFinish =
+  | 'marble'
+  | 'nero_marble'
+  | 'oak_wood'
+  | 'walnut_wood'
+  | 'herringbone_oak'
+  | 'ceramic_tile'
+  | 'granite_matte'
+  | 'concrete'
+  | 'deck_timber';
+export type RoofFinish = 'standing_seam' | 'terracotta_tile' | 'shingle_dark' | 'concrete_deck';
 export type RenderEngine = 'lumion' | 'vray' | 'archviz';
 export type WorkspaceTab = 'studio' | 'rab' | 'schedule' | 'consultant' | 'shopdrawing';
 
@@ -14,7 +33,7 @@ export interface BimRoom {
   width: number;
   depth: number;
   floor: number;
-  floorFinish: 'marble' | 'oak_wood' | 'ceramic_tile' | 'concrete' | 'deck_timber';
+  floorFinish: FloorFinish;
 }
 
 export interface BimWall {
@@ -83,6 +102,7 @@ export interface BimModelData {
   wallHeightM: number;
   floors: number;
   facadeMotif?: FacadeMotif;
+  roofFinish?: RoofFinish;
   palette?: BimPalette;
   rooms: BimRoom[];
   walls: BimWall[];

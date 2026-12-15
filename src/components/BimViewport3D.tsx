@@ -24,6 +24,8 @@ import {
   ChevronDown,
   ChevronUp,
   Palette,
+  Map as MapIcon,
+  Home,
 } from 'lucide-react';
 import type {
   BimModelData,
@@ -32,6 +34,7 @@ import type {
   LightingPreset,
   ProjectAnnotation,
   RenderEngine,
+  RoofFinish,
 } from '../types/bim';
 import {
   createProceduralMaterials,
@@ -45,6 +48,8 @@ interface BimViewport3DProps {
   onChangeLighting: (preset: LightingPreset) => void;
   facadeMotif?: FacadeMotif;
   onChangeFacadeMotif?: (motif: FacadeMotif) => void;
+  roofFinish?: RoofFinish;
+  onChangeRoofFinish?: (roof: RoofFinish) => void;
   renderEngine?: RenderEngine;
   onChangeRenderEngine?: (engine: RenderEngine) => void;
   annotations: ProjectAnnotation[];
@@ -151,6 +156,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   onChangeLighting,
   facadeMotif: controlledMotif,
   onChangeFacadeMotif,
+  roofFinish: controlledRoof,
+  onChangeRoofFinish,
   renderEngine: controlledEngine,
   onChangeRenderEngine,
   annotations,
@@ -169,11 +176,18 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   const [showFurniture, setShowFurniture] = useState(true);
   const [showStruct, setShowStruct] = useState(true);
   const [showMep, setShowMep] = useState(true);
+  const [show2dSync, setShow2dSync] = useState(false);
   const [internalMotif, setInternalMotif] = useState<FacadeMotif>('stone_teak');
   const activeMotif: FacadeMotif = controlledMotif || bimModel.facadeMotif || internalMotif;
   const setFacadeMotif = (next: FacadeMotif) => {
     setInternalMotif(next);
     onChangeFacadeMotif?.(next);
+  };
+  const [internalRoof, setInternalRoof] = useState<RoofFinish>('standing_seam');
+  const activeRoof: RoofFinish = controlledRoof || bimModel.roofFinish || internalRoof;
+  const setRoofFinish = (next: RoofFinish) => {
+    setInternalRoof(next);
+    onChangeRoofFinish?.(next);
   };
   const [internalEngine, setInternalEngine] = useState<RenderEngine>('vray');
   const activeEngine: RenderEngine = controlledEngine || internalEngine;
@@ -470,17 +484,19 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       frameId = window.setTimeout(poll, 5);
     }
 
-    // Lumion Cinematic Walkthrough Spline (Closed Smooth Loop)
+    // Lumion Cinematic Walkthrough Spline (Closed Smooth Loop, Wall-Clear Path)
     const camPosCurve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(14.8, 7.2, 16.2),
-        new THREE.Vector3(10.8, 2.5, 10.6),
-        new THREE.Vector3(6.4, 1.85, 4.1),
-        new THREE.Vector3(6.2, 1.82, -1.3),
-        new THREE.Vector3(2.2, 1.88, -1.6),
-        new THREE.Vector3(-4.5, 2.0, 2.5),
-        new THREE.Vector3(-12.2, 5.4, 9.8),
-        new THREE.Vector3(0.0, 9.5, 18.0),
+        new THREE.Vector3(16.2, 6.2, 16.8),
+        new THREE.Vector3(10.6, 2.25, 9.8),
+        new THREE.Vector3(6.2, 1.8, 3.6),
+        new THREE.Vector3(6.2, 1.78, -1.6),
+        new THREE.Vector3(2.2, 1.82, -2.0),
+        new THREE.Vector3(6.2, 1.8, 2.2),
+        new THREE.Vector3(8.5, 2.15, 7.6),
+        new THREE.Vector3(-12.2, 4.2, 11.4),
+        new THREE.Vector3(-14.6, 5.8, -6.5),
+        new THREE.Vector3(0.0, 8.6, 18.2),
       ],
       true,
       'centripetal',
@@ -488,13 +504,15 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     );
     const camLookCurve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(1.5, 1.6, 0.8),
-        new THREE.Vector3(4.5, 1.4, 2.0),
-        new THREE.Vector3(6.2, 1.6, -2.5),
-        new THREE.Vector3(3.2, 1.4, -3.5),
-        new THREE.Vector3(1.8, 1.2, -3.5),
-        new THREE.Vector3(-6.2, 1.2, 2.6),
-        new THREE.Vector3(0.0, 1.8, 0.0),
+        new THREE.Vector3(1.5, 1.7, 0.5),
+        new THREE.Vector3(4.8, 1.4, 1.8),
+        new THREE.Vector3(6.2, 1.55, -2.6),
+        new THREE.Vector3(2.8, 1.35, -3.5),
+        new THREE.Vector3(1.8, 1.25, -3.8),
+        new THREE.Vector3(5.6, 1.35, 3.2),
+        new THREE.Vector3(2.0, 1.4, 1.5),
+        new THREE.Vector3(-3.5, 1.6, 1.2),
+        new THREE.Vector3(0.0, 1.8, -1.0),
         new THREE.Vector3(1.0, 1.5, 0.5),
       ],
       true,
@@ -824,7 +842,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     };
   }, []);
 
-  // Rebuild 3D BIM Geometry when bimModel, annotations, or activeMotif change
+  // Rebuild 3D BIM Geometry when bimModel, annotations, activeMotif, or activeRoof change
   useEffect(() => {
     const { renderer, scene, requestRender } = sceneRefs.current;
     if (!renderer || !scene) return;
@@ -837,7 +855,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
     const isSoftwareGl = Boolean(sceneRefs.current.isSoftwareGl);
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const mats = createProceduralMaterials(isSoftwareGl, maxAniso, bimModel.palette, activeMotif);
+    const mats = createProceduralMaterials(
+      isSoftwareGl,
+      maxAniso,
+      bimModel.palette,
+      activeMotif,
+      activeRoof
+    );
     const bimGroups = buildBimScene(bimModel, mats, annotations);
     scene.add(bimGroups.root);
     sceneRefs.current.bimGroups = bimGroups;
@@ -853,7 +877,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         sceneRefs.current.mats = undefined;
       }
     };
-  }, [bimModel, annotations, activeMotif]);
+  }, [bimModel, annotations, activeMotif, activeRoof]);
 
   // Update Lumion / V-Ray / ArchViz Physical Sky, GI Bounce, GTAO & Lighting Preset
   useEffect(() => {
@@ -1047,12 +1071,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     sceneRefs.current.requestRender?.();
 
     try {
-      const stream = canvas.captureStream(30);
+      const fps = sceneRefs.current.isSoftwareGl ? 24 : 60;
+      const stream = canvas.captureStream(fps);
       const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
         ? 'video/webm;codecs=vp9'
         : 'video/webm';
       const chunks: BlobPart[] = [];
-      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4500000 });
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8500000 });
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -1160,6 +1185,18 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <button
+            onClick={() => setShow2dSync((s) => !s)}
+            className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+              show2dSync
+                ? 'bg-indigo-700 border-indigo-500 text-white hover:bg-indigo-800'
+                : 'bg-slate-900/90 border-white/15 text-white hover:bg-slate-800'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            Denah 2D
+          </button>
+
+          <button
             onClick={() => {
               setVrMode(false);
               setVideoMode((v) => !v);
@@ -1210,6 +1247,131 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Synced 2D Architectural Blueprint Mini-Overlay */}
+      {show2dSync && (
+        <div className="absolute top-14 left-3 z-20 bg-slate-950/92 border border-white/20 rounded-xl p-3 text-white w-72 sm:w-80 shadow-2xl">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold text-sky-300">
+              Sinkronisasi Presisi Denah 2D ↔ 3D
+            </span>
+            <button
+              onClick={() => setShow2dSync(false)}
+              className="text-[11px] text-slate-400 hover:text-white"
+            >
+              Tutup
+            </button>
+          </div>
+          {(() => {
+            const halfW = Math.max(bimModel.widthM / 2 + 1.4, 10.5);
+            const halfD = Math.max(bimModel.depthM / 2 + 1.4, 6.8);
+            return (
+              <svg
+                viewBox={`${-halfW} ${-halfD} ${halfW * 2} ${halfD * 2}`}
+                className="w-full h-44 bg-slate-900 rounded-lg border border-slate-700/70"
+              >
+                {bimModel.rooms.map((rm, idx) => (
+                  <g
+                    key={rm.id}
+                    onClick={() => handleTeleportRoom(idx)}
+                    className="cursor-pointer hover:opacity-80"
+                  >
+                    <rect
+                      x={rm.x - rm.width / 2}
+                      y={rm.z - rm.depth / 2}
+                      width={rm.width}
+                      height={rm.depth}
+                      fill={rm.type === 'terrace' ? '#1e3a34' : '#172554'}
+                      fillOpacity={0.55}
+                      stroke="#38bdf8"
+                      strokeWidth={0.08}
+                    />
+                    <text
+                      x={rm.x}
+                      y={rm.z - 0.15}
+                      textAnchor="middle"
+                      fill="#e2e8f0"
+                      fontSize="0.58"
+                      fontWeight="600"
+                    >
+                      {rm.name.slice(0, 14)}
+                    </text>
+                    <text
+                      x={rm.x}
+                      y={rm.z + 0.55}
+                      textAnchor="middle"
+                      fill="#94a3b8"
+                      fontSize="0.46"
+                    >
+                      {(rm.width * rm.depth).toFixed(1)}m²
+                    </text>
+                  </g>
+                ))}
+                {bimModel.walls.map((w) => {
+                  const dx = w.x2 - w.x1;
+                  const dz = w.z2 - w.z1;
+                  const len = Math.hypot(dx, dz);
+                  return (
+                    <g key={w.id}>
+                      <line
+                        x1={w.x1}
+                        y1={w.z1}
+                        x2={w.x2}
+                        y2={w.z2}
+                        stroke={w.isExterior ? '#f8fafc' : '#cbd5e1'}
+                        strokeWidth={Math.max(0.14, w.thickness)}
+                      />
+                      {(w.openings || []).map((op, i) => {
+                        if (op.type !== 'door' && op.type !== 'sliding_glass') return null;
+                        const cx = w.x1 + dx * op.offsetRatio;
+                        const cz = w.z1 + dz * op.offsetRatio;
+                        const ang = (Math.atan2(dz, dx) * 180) / Math.PI;
+                        const ow = Math.min(op.width, Math.max(0.5, len - 0.2));
+                        return (
+                          <g key={`${w.id}_op_${i}`} transform={`translate(${cx},${cz}) rotate(${ang})`}>
+                            <rect
+                              x={-ow / 2}
+                              y={-0.95}
+                              width={ow}
+                              height={1.9}
+                              fill="#10b981"
+                              fillOpacity={0.22}
+                              stroke="#34d399"
+                              strokeDasharray="0.25 0.15"
+                              strokeWidth={0.06}
+                            />
+                            <line
+                              x1={-ow / 2}
+                              y1={0}
+                              x2={ow / 2}
+                              y2={0}
+                              stroke={op.type === 'sliding_glass' ? '#38bdf8' : '#34d399'}
+                              strokeWidth={0.24}
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+                {bimModel.columns.map((c) => (
+                  <rect
+                    key={c.id}
+                    x={c.x - c.width / 2}
+                    y={c.z - c.depth / 2}
+                    width={c.width}
+                    height={c.depth}
+                    fill="#f59e0b"
+                  />
+                ))}
+              </svg>
+            );
+          })()}
+          <p className="text-[10px] text-slate-400 mt-1.5 leading-snug">
+            Zona hijau putus-putus = koridor bebas furnitur di depan pintu & kaca geser. Klik ruang untuk masuk ke 3D.
+          </p>
+        </div>
+      )}
 
       {/* VR Walkthrough Overlay HUD (only visible in VR Mode) */}
       {vrMode && (
@@ -1422,6 +1584,25 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
                 <option value="board_concrete" className="bg-slate-900">Beton Ekspos Serat</option>
                 <option value="brick_terracotta" className="bg-slate-900">Bata Terakota</option>
                 <option value="travertine_minimal" className="bg-slate-900">Travertine Minimalis</option>
+                <option value="slate_charcoal" className="bg-slate-900">Batu Sabak Gelap</option>
+                <option value="wood_cladding" className="bg-slate-900">Kisi Kayu Ulin</option>
+                <option value="marble_fluted" className="bg-slate-900">Marmer Fluted Putih</option>
+                <option value="white_stucco" className="bg-slate-900">Stucco Minimalis</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
+              <Home className="w-3.5 h-3.5 text-rose-400 ml-1.5" />
+              <select
+                value={activeRoof}
+                onChange={(e) => setRoofFinish(e.target.value as RoofFinish)}
+                aria-label="Material Atap"
+                className="bg-transparent text-[11px] text-slate-200 px-1 py-1 focus:outline-none cursor-pointer"
+              >
+                <option value="standing_seam" className="bg-slate-900">Atap Zincalume Seam</option>
+                <option value="terracotta_tile" className="bg-slate-900">Genteng Terakota</option>
+                <option value="shingle_dark" className="bg-slate-900">Sirap Aspal Gelap</option>
+                <option value="concrete_deck" className="bg-slate-900">Dak Beton Minimalis</option>
               </select>
             </div>
 
