@@ -6,9 +6,10 @@ import type {
   ScheduleTask,
 } from '../types/bim';
 
-export const SAMPLE_FLOORPLAN_URL = '/src/assets/images/sample_floorplan_2d_1797300040406.jpg';
-export const SAMPLE_SHOPDRAWING_URL = '/src/assets/images/sample_shopdrawing_mep_1797300042587.jpg';
-export const SAMPLE_SHOWCASE_URL = '/src/assets/images/sample_villa_showcase_1797300040686.jpg';
+const BASE_URL = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+export const SAMPLE_FLOORPLAN_URL = `${BASE_URL}src/assets/images/sample_floorplan_2d_1797300040406.jpg`;
+export const SAMPLE_SHOPDRAWING_URL = `${BASE_URL}src/assets/images/sample_shopdrawing_mep_1797300042587.jpg`;
+export const SAMPLE_SHOWCASE_URL = `${BASE_URL}src/assets/images/sample_villa_showcase_1797300040686.jpg`;
 
 export const DEFAULT_PROJECT: ConstructionProject = {
   id: 'villa_tropis_mandala_01',

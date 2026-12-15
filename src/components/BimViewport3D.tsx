@@ -5,8 +5,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {
   Camera,
   Eye,
@@ -14,6 +16,7 @@ import {
   Film,
   Glasses,
   Layers,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
@@ -28,6 +31,7 @@ import type {
   FacadeMotif,
   LightingPreset,
   ProjectAnnotation,
+  RenderEngine,
 } from '../types/bim';
 import {
   createProceduralMaterials,
@@ -41,10 +45,12 @@ interface BimViewport3DProps {
   onChangeLighting: (preset: LightingPreset) => void;
   facadeMotif?: FacadeMotif;
   onChangeFacadeMotif?: (motif: FacadeMotif) => void;
+  renderEngine?: RenderEngine;
+  onChangeRenderEngine?: (engine: RenderEngine) => void;
   annotations: ProjectAnnotation[];
   peers: CollaboratorPresence[];
   onSelectAnnotation?: (ann: ProjectAnnotation) => void;
-  onInstantRender: (snapshotDataUrl: string) => void;
+  onInstantRender: (snapshotDataUrl: string, engine?: RenderEngine) => void;
   onInstantVideo?: (videoUrl: string) => void;
   onCursorBroadcast?: (pos: { x: number; y: number; z: number }) => void;
 }
@@ -145,6 +151,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   onChangeLighting,
   facadeMotif: controlledMotif,
   onChangeFacadeMotif,
+  renderEngine: controlledEngine,
+  onChangeRenderEngine,
   annotations,
   peers,
   onSelectAnnotation,
@@ -155,7 +163,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  // Layer, Motif & Exploration State
+  // Layer, Motif, Render Engine & Exploration State
   const [showArch, setShowArch] = useState(true);
   const [showRoof, setShowRoof] = useState(true);
   const [showFurniture, setShowFurniture] = useState(true);
@@ -166,6 +174,12 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   const setFacadeMotif = (next: FacadeMotif) => {
     setInternalMotif(next);
     onChangeFacadeMotif?.(next);
+  };
+  const [internalEngine, setInternalEngine] = useState<RenderEngine>('vray');
+  const activeEngine: RenderEngine = controlledEngine || internalEngine;
+  const setRenderEngine = (next: RenderEngine) => {
+    setInternalEngine(next);
+    onChangeRenderEngine?.(next);
   };
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [exploded, setExploded] = useState(0); // 0 to 1
@@ -194,6 +208,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     videoMode,
     stereoVr,
     lightingPreset,
+    activeEngine,
   });
   stateRef.current = {
     showArch,
@@ -207,11 +222,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     videoMode,
     stereoVr,
     lightingPreset,
+    activeEngine,
   };
 
   const sceneRefs = useRef<{
     renderer?: THREE.WebGLRenderer;
     composer?: EffectComposer;
+    gtaoPass?: GTAOPass;
     bloomPass?: UnrealBloomPass;
     isSoftwareGl?: boolean;
     scene?: THREE.Scene;
@@ -223,6 +240,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     mats?: ProceduralMaterialSet;
     sunLight?: THREE.DirectionalLight;
     hemiLight?: THREE.HemisphereLight;
+    bounceLights: THREE.RectAreaLight[];
     interiorLights: THREE.PointLight[];
     peerGroup?: THREE.Group;
     requestRender?: () => void;
@@ -232,6 +250,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     cameraTargetGoal?: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
     videoTime: number;
   }>({
+    bounceLights: [],
     interiorLights: [],
     vrMoveVec: { f: 0, r: 0 },
     vrYawPitch: { yaw: -Math.PI * 0.65, pitch: -0.04 },
@@ -359,8 +378,23 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       interiorLights.push(pl);
     }
 
-    // GPU HDR Post-Processing (EffectComposer + UnrealBloomPass + OutputPass)
+    // Studio Bounce Softboxes (ArchViz / V-Ray GI Bounce — GPU only)
+    const bounceLights: THREE.RectAreaLight[] = [];
+    if (!isSoftwareGl) {
+      RectAreaLightUniformsLib.init();
+      const southFill = new THREE.RectAreaLight(0xfff4e6, 1.8, 12, 4);
+      southFill.position.set(3, 3.5, 11);
+      southFill.lookAt(2, 1.5, 0);
+      const eastFill = new THREE.RectAreaLight(0xdbeafe, 1.2, 10, 4);
+      eastFill.position.set(13, 4.0, -1);
+      eastFill.lookAt(4, 1.5, -1);
+      scene.add(southFill, eastFill);
+      bounceLights.push(southFill, eastFill);
+    }
+
+    // GPU HDR Post-Processing (EffectComposer + GTAOPass Ambient Occlusion + UnrealBloomPass + OutputPass)
     let composer: EffectComposer | undefined;
+    let gtaoPass: GTAOPass | undefined;
     let bloomPass: UnrealBloomPass | undefined;
     let composerRt: THREE.WebGLRenderTarget | undefined;
     if (!isSoftwareGl) {
@@ -375,13 +409,27 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       );
       composer = new EffectComposer(renderer, composerRt);
       composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.36, 0.88);
+
+      gtaoPass = new GTAOPass(scene, camera, width, height);
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.45,
+        distanceExponent: 1.4,
+        thickness: 1.0,
+        scale: 1.0,
+        samples: 12,
+      });
+      gtaoPass.blendIntensity = 0.78;
+      composer.addPass(gtaoPass);
+
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.18, 0.34, 0.88);
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
     }
 
     sceneRefs.current.renderer = renderer;
     sceneRefs.current.composer = composer;
+    sceneRefs.current.gtaoPass = gtaoPass;
     sceneRefs.current.bloomPass = bloomPass;
     sceneRefs.current.isSoftwareGl = isSoftwareGl;
     sceneRefs.current.scene = scene;
@@ -390,6 +438,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     sceneRefs.current.controls = controls;
     sceneRefs.current.sunLight = sunLight;
     sceneRefs.current.hemiLight = hemiLight;
+    sceneRefs.current.bounceLights = bounceLights;
     sceneRefs.current.interiorLights = interiorLights;
     sceneRefs.current.peerGroup = peerGroup;
 
@@ -735,6 +784,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
       composer?.setSize(nw, nh);
+      gtaoPass?.setSize(nw, nh);
       bloomPass?.setSize(nw, nh);
       requestRender();
     });
@@ -758,6 +808,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       controls.dispose();
+      gtaoPass?.dispose();
       composer?.dispose();
       composerRt?.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -804,16 +855,34 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     };
   }, [bimModel, annotations, activeMotif]);
 
-  // Update Lumion Atmospheric Sky, Sky PMREM Reflections & Lighting Preset
+  // Update Lumion / V-Ray / ArchViz Physical Sky, GI Bounce, GTAO & Lighting Preset
   useEffect(() => {
-    const { scene, sky, renderer, isSoftwareGl, sunLight, hemiLight, interiorLights, bloomPass, requestRender } =
-      sceneRefs.current;
+    const {
+      scene,
+      sky,
+      renderer,
+      isSoftwareGl,
+      sunLight,
+      hemiLight,
+      bounceLights,
+      interiorLights,
+      gtaoPass,
+      bloomPass,
+      requestRender,
+    } = sceneRefs.current;
     if (!scene || !renderer || !sunLight || !hemiLight) return;
 
     const cfg = LIGHTING_CONFIGS[lightingPreset] || LIGHTING_CONFIGS.golden_hour;
+    const engineBoost =
+      activeEngine === 'vray'
+        ? { env: 1.12, sun: 1.06, hemi: 0.94, exposure: 1.0, ao: 0.85, bloom: 0.14, bounce: 1.8 }
+        : activeEngine === 'archviz'
+          ? { env: 1.2, sun: 0.96, hemi: 1.12, exposure: 1.04, ao: 0.65, bloom: 0.16, bounce: 2.6 }
+          : { env: 1.05, sun: 1.08, hemi: 1.02, exposure: 1.06, ao: 0.48, bloom: 0.28, bounce: 1.4 };
+
     scene.background = new THREE.Color(cfg.bg);
-    scene.fog = new THREE.FogExp2(cfg.fog, 0.0072);
-    scene.environmentIntensity = cfg.envInt;
+    scene.fog = new THREE.FogExp2(cfg.fog, activeEngine === 'vray' ? 0.0052 : 0.0072);
+    scene.environmentIntensity = cfg.envInt * engineBoost.env;
 
     const phi = THREE.MathUtils.degToRad(90 - cfg.elevation);
     const theta = THREE.MathUtils.degToRad(cfg.azimuth);
@@ -827,7 +896,6 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       skyUniforms['mieDirectionalG'].value = cfg.mieDirG;
       skyUniforms['sunPosition'].value.copy(sunDir);
 
-      // Update live environment reflections on glass, water, marble & metal from Sky dome (GPU only)
       if (!isSoftwareGl) {
         const skyEnvScene = new THREE.Scene();
         const skyClone = new Sky();
@@ -851,7 +919,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     }
 
     sunLight.color.setHex(cfg.sunColor);
-    sunLight.intensity = cfg.sunInt;
+    sunLight.intensity = cfg.sunInt * engineBoost.sun;
+    sunLight.shadow.radius = activeEngine === 'vray' ? 2.2 : 3.5;
     sunLight.position.copy(sunDir).multiplyScalar(30);
     if (sunLight.position.y < 3) {
       sunLight.position.y = 6;
@@ -859,11 +928,21 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
     hemiLight.color.setHex(cfg.hemiSky);
     hemiLight.groundColor.setHex(cfg.hemiGround);
-    hemiLight.intensity = cfg.hemiInt;
-    renderer.toneMappingExposure = cfg.exposure;
+    hemiLight.intensity = cfg.hemiInt * engineBoost.hemi;
+    renderer.toneMappingExposure = cfg.exposure * engineBoost.exposure;
+
+    bounceLights.forEach((rl, idx) => {
+      rl.intensity = idx === 0 ? engineBoost.bounce : engineBoost.bounce * 0.65;
+    });
+
+    if (gtaoPass) {
+      gtaoPass.blendIntensity = engineBoost.ao;
+    }
 
     if (bloomPass) {
-      bloomPass.strength = lightingPreset === 'evening_warm' ? 0.34 : lightingPreset === 'golden_hour' ? 0.25 : 0.16;
+      bloomPass.strength =
+        (lightingPreset === 'evening_warm' ? 0.34 : lightingPreset === 'golden_hour' ? 0.25 : 0.16) *
+        (engineBoost.bloom / 0.22);
       bloomPass.threshold = lightingPreset === 'evening_warm' ? 0.8 : 0.88;
     }
 
@@ -873,7 +952,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     });
 
     requestRender?.();
-  }, [lightingPreset]);
+  }, [lightingPreset, activeEngine]);
 
   // Update Live Collaborator Cursors in 3D
   useEffect(() => {
@@ -944,8 +1023,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     } else {
       renderer.render(scene, camera);
     }
-    const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.94);
-    onInstantRender(dataUrl);
+    const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.95);
+    onInstantRender(dataUrl, activeEngine);
   };
 
   const handleToggleVideoRecord = () => {
@@ -1071,7 +1150,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
               ? 'Mode VR Eksplorasi Ruangan'
               : videoMode
                 ? 'Tur Video Sinematik Realistis'
-                : 'Viewport BIM 3D Fotorealistis'}
+                : `Studio Render ${activeEngine === 'vray' ? 'V-Ray PBR' : activeEngine === 'archviz' ? 'ArchViz GI' : 'Lumion Live'}`}
           </span>
           <span className="text-slate-400 text-xs">·</span>
           <span className="text-xs font-mono text-slate-300 tabular-nums whitespace-nowrap">
@@ -1315,8 +1394,22 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             />
           </div>
 
-          {/* Surface Motif, Lighting, Bloom & Camera Presets */}
+          {/* Engine Mode, Surface Motif, Lighting, Bloom & Camera Presets */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 ml-1.5" />
+              <select
+                value={activeEngine}
+                onChange={(e) => setRenderEngine(e.target.value as RenderEngine)}
+                aria-label="Mesin Render"
+                className="bg-transparent text-[11px] font-medium text-slate-100 px-1 py-1 focus:outline-none cursor-pointer"
+              >
+                <option value="vray" className="bg-slate-900">V-Ray PBR</option>
+                <option value="lumion" className="bg-slate-900">Lumion Live</option>
+                <option value="archviz" className="bg-slate-900">ArchViz GI</option>
+              </select>
+            </div>
+
             <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
               <Palette className="w-3.5 h-3.5 text-teal-400 ml-1.5" />
               <select

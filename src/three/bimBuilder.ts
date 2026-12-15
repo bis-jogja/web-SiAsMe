@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { BimModelData, BimRoom, BimWall, ProjectAnnotation } from '../types/bim';
 import type { ProceduralMaterialSet } from './proceduralMaterials';
 
@@ -16,62 +17,178 @@ export interface BimSceneGroups {
   disposeGeometries: () => void;
 }
 
-// Multi-part tropical palm tree (curved trunk + arched pinnate fronds)
+// Create a naturally curved, V-folded palm frond blade geometry (pivoted at base stem y=0)
+function createArchedFrondGeometry(width: number, length: number): THREE.BufferGeometry {
+  const segX = 4;
+  const segY = 10;
+  const geo = new THREE.PlaneGeometry(width, length, segX, segY);
+  // Shift pivot to bottom edge (y = 0 -> y = length)
+  geo.translate(0, length / 2, 0);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const t = THREE.MathUtils.clamp(y / length, 0, 1);
+    // Natural gravity arch + V-crease along central rachis
+    const droop = -Math.pow(t, 1.75) * (length * 0.42);
+    const fold = -Math.abs(x) * (0.28 + t * 0.18);
+    // Orient blade arching outward along +Z and rising then drooping
+    const riseY = Math.sin(t * Math.PI * 0.62) * (length * 0.36);
+    const outZ = t * length * 0.88;
+    pos.setXYZ(i, x, riseY + droop + fold * 0.3, outZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Create a gently cupped botanical sprig card so broadleaf trees have rich 3D volume (never flat planes)
+function createCuppedSprigGeometry(size: number): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(size, size, 3, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r = Math.hypot(x, y) / (size * 0.72);
+    pos.setZ(i, -r * r * (size * 0.16));
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Taper a TubeGeometry smoothly along its tubular UV/arc for organic tree trunks & branches
+function createTaperedTube(
+  curve: THREE.CatmullRomCurve3,
+  tubularSegments: number,
+  radiusStart: number,
+  radiusEnd: number,
+  radialSegments = 10
+): THREE.BufferGeometry {
+  const geo = new THREE.TubeGeometry(curve, tubularSegments, 1, radialSegments, false);
+  const pos = geo.attributes.position;
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const pt = new THREE.Vector3();
+  const vertex = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegments; i++) {
+    const t = i / tubularSegments;
+    // Root flare at bottom (t < 0.14) + smooth exponential taper
+    const flare = t < 0.14 ? 1 + Math.pow((0.14 - t) / 0.14, 1.8) * 0.45 : 1;
+    const r = THREE.MathUtils.lerp(radiusStart, radiusEnd, Math.pow(t, 0.85)) * flare;
+    curve.getPointAt(t, pt);
+    for (let j = 0; j <= radialSegments; j++) {
+      const idx = i * (radialSegments + 1) + j;
+      vertex.fromBufferAttribute(pos, idx);
+      // Offset normal direction from spine point scaled by radius
+      const dir = vertex.sub(pt).normalize();
+      // Gentle buttress fluted ridge near ground
+      const angle = (j / radialSegments) * Math.PI * 2;
+      const flute = t < 0.18 ? 1 + Math.sin(angle * 5) * 0.12 * (1 - t / 0.18) : 1;
+      pos.setXYZ(
+        idx,
+        pt.x + dir.x * r * flute,
+        pt.y + dir.y * r * flute,
+        pt.z + dir.z * r * flute
+      );
+    }
+  }
+  void frames;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Hyper-Realistic Multi-Part Tropical Coconut / Royal Palm (Curved Tapered Trunk + Crownshaft + Pinnate Arched Fronds)
 function createTropicalPalm(
   geos: THREE.BufferGeometry[],
+  mats: ProceduralMaterialSet,
   extraMats: THREE.Material[],
-  scale = 1
+  scale = 1,
+  seed = 1
 ): THREE.Group {
   const palm = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b5848, roughness: 0.9, metalness: 0.02 });
-  const frondMat = new THREE.MeshStandardMaterial({
-    color: 0x3f6e33,
-    roughness: 0.62,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  const frondMat2 = new THREE.MeshStandardMaterial({
-    color: 0x4f833e,
-    roughness: 0.58,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  extraMats.push(trunkMat, frondMat, frondMat2);
 
-  // Curved trunk segments
-  const segCount = 6;
-  const segH = 0.65 * scale;
-  let curX = 0;
-  let curY = 0;
-  for (let i = 0; i < segCount; i++) {
-    const rBot = (0.16 - i * 0.014) * scale;
-    const rTop = (0.146 - i * 0.014) * scale;
-    const segGeo = new THREE.CylinderGeometry(rTop, rBot, segH, 9);
-    geos.push(segGeo);
-    const seg = new THREE.Mesh(segGeo, trunkMat);
-    const lean = i * 0.05 * scale;
-    seg.position.set(curX + lean * 0.5, curY + segH / 2, 0);
-    seg.rotation.z = -i * 0.045;
-    seg.castShadow = true;
-    seg.receiveShadow = true;
-    palm.add(seg);
-    curX += lean;
-    curY += segH * 0.96;
+  // Ground contact shadow + organic soil bed
+  const shadowGeo = new THREE.PlaneGeometry(3.4 * scale, 3.4 * scale);
+  geos.push(shadowGeo);
+  const shadowMesh = new THREE.Mesh(shadowGeo, mats.contactShadow);
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.y = 0.015;
+  palm.add(shadowMesh);
+
+  const moundGeo = new THREE.CylinderGeometry(0.45 * scale, 0.62 * scale, 0.12 * scale, 14);
+  geos.push(moundGeo);
+  const mound = new THREE.Mesh(moundGeo, mats.soilMat);
+  mound.position.y = 0.05 * scale;
+  mound.receiveShadow = true;
+  palm.add(mound);
+
+  const leanX = Math.sin(seed * 2.1) * 0.42 * scale;
+  const leanZ = Math.cos(seed * 1.7) * 0.36 * scale;
+  const h = 4.6 * scale;
+
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(leanX * 0.25, h * 0.28, leanZ * 0.2),
+    new THREE.Vector3(leanX * 0.68, h * 0.65, leanZ * 0.55),
+    new THREE.Vector3(leanX, h, leanZ),
+  ]);
+  const trunkGeo = createTaperedTube(trunkCurve, 18, 0.19 * scale, 0.105 * scale, 10);
+  geos.push(trunkGeo);
+  const trunk = new THREE.Mesh(trunkGeo, mats.palmBark);
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  palm.add(trunk);
+
+  // Crownshaft collar & coconut cluster at trunk apex
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0x4b6e32, roughness: 0.65 });
+  const nutMat = new THREE.MeshStandardMaterial({ color: 0x5d4428, roughness: 0.78 });
+  extraMats.push(crownMat, nutMat);
+
+  const shaftGeo = new THREE.CylinderGeometry(0.12 * scale, 0.105 * scale, 0.52 * scale, 12);
+  geos.push(shaftGeo);
+  const shaft = new THREE.Mesh(shaftGeo, crownMat);
+  shaft.position.set(leanX, h + 0.18 * scale, leanZ);
+  shaft.castShadow = true;
+  palm.add(shaft);
+
+  const nutGeo = new THREE.SphereGeometry(0.085 * scale, 10, 8);
+  geos.push(nutGeo);
+  for (let n = 0; n < 4; n++) {
+    const na = (n / 4) * Math.PI * 2 + seed;
+    const nut = new THREE.Mesh(nutGeo, nutMat);
+    nut.scale.set(1, 1.25, 1);
+    nut.position.set(
+      leanX + Math.cos(na) * 0.14 * scale,
+      h + 0.04 * scale,
+      leanZ + Math.sin(na) * 0.14 * scale
+    );
+    palm.add(nut);
   }
 
-  // Crown of 9 arched palm fronds
-  const frondGeo = new THREE.ConeGeometry(0.45 * scale, 2.2 * scale, 4);
-  frondGeo.scale(1, 1, 0.14);
-  frondGeo.translate(0, 1.1 * scale, 0);
-  geos.push(frondGeo);
+  // Two tiers of organically arched pinnate fronds (15 total)
+  const lowerFrondGeo = createArchedFrondGeometry(1.18 * scale, 2.55 * scale);
+  const upperFrondGeo = createArchedFrondGeometry(0.95 * scale, 2.05 * scale);
+  geos.push(lowerFrondGeo, upperFrondGeo);
 
+  const crownTopY = h + 0.4 * scale;
   for (let f = 0; f < 9; f++) {
-    const angle = (f / 9) * Math.PI * 2;
+    const angle = (f / 9) * Math.PI * 2 + seed * 0.4;
     const pivot = new THREE.Group();
-    pivot.position.set(curX, curY, 0);
+    pivot.position.set(leanX, crownTopY, leanZ);
     pivot.rotation.y = angle;
-    const frond = new THREE.Mesh(frondGeo, f % 2 === 0 ? frondMat : frondMat2);
-    frond.rotation.x = 1.05 + (f % 3) * 0.16;
+    pivot.rotation.x = 0.18 + (f % 3) * 0.09;
+    const frond = new THREE.Mesh(lowerFrondGeo, mats.palmFrond);
+    frond.castShadow = true;
+    frond.receiveShadow = true;
+    pivot.add(frond);
+    palm.add(pivot);
+  }
+
+  for (let f = 0; f < 6; f++) {
+    const angle = (f / 6) * Math.PI * 2 + seed * 0.9 + 0.3;
+    const pivot = new THREE.Group();
+    pivot.position.set(leanX, crownTopY + 0.12 * scale, leanZ);
+    pivot.rotation.y = angle;
+    pivot.rotation.x = -0.25 + (f % 2) * 0.08;
+    const frond = new THREE.Mesh(upperFrondGeo, mats.palmFrond);
     frond.castShadow = true;
     pivot.add(frond);
     palm.add(pivot);
@@ -80,34 +197,209 @@ function createTropicalPalm(
   return palm;
 }
 
-// Lush layered tropical shrub / garden bush
+// Hyper-Realistic Broadleaf Tropical Shade Tree (Organic Branching Trunk + Layered Alpha Leaf Sprig Canopy)
+function createCanopyShadeTree(
+  geos: THREE.BufferGeometry[],
+  mats: ProceduralMaterialSet,
+  scale = 1,
+  seed = 1
+): THREE.Group {
+  const tree = new THREE.Group();
+
+  // Contact shadow + mulched tree pit
+  const shadowGeo = new THREE.PlaneGeometry(5.2 * scale, 5.2 * scale);
+  geos.push(shadowGeo);
+  const shadow = new THREE.Mesh(shadowGeo, mats.contactShadow);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.015;
+  tree.add(shadow);
+
+  const pitGeo = new THREE.CylinderGeometry(0.75 * scale, 0.95 * scale, 0.1 * scale, 16);
+  geos.push(pitGeo);
+  const pit = new THREE.Mesh(pitGeo, mats.soilMat);
+  pit.position.y = 0.04 * scale;
+  pit.receiveShadow = true;
+  tree.add(pit);
+
+  const trunkH = 2.8 * scale;
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.1 * scale * Math.sin(seed), trunkH * 0.45, 0.08 * scale * Math.cos(seed)),
+    new THREE.Vector3(-0.06 * scale * Math.cos(seed), trunkH, 0.05 * scale),
+  ]);
+  const trunkGeo = createTaperedTube(trunkCurve, 14, 0.24 * scale, 0.12 * scale, 10);
+  geos.push(trunkGeo);
+  const trunk = new THREE.Mesh(trunkGeo, mats.hardwoodBark);
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  tree.add(trunk);
+
+  const sprigGeo = createCuppedSprigGeometry(1.45 * scale);
+  geos.push(sprigGeo);
+
+  // 6 organic main branches radiating out into layered horizontal & crown leaf clusters
+  const branchCount = 6;
+  const topOrigin = new THREE.Vector3(-0.05 * scale * Math.cos(seed), trunkH * 0.9, 0.04 * scale);
+
+  for (let b = 0; b < branchCount; b++) {
+    const az = (b / branchCount) * Math.PI * 2 + seed * 0.6;
+    const reach = (1.35 + (b % 2) * 0.38) * scale;
+    const tipY = trunkH + (0.85 + (b % 3) * 0.42) * scale;
+    const midPt = new THREE.Vector3(
+      topOrigin.x + Math.cos(az) * reach * 0.52,
+      THREE.MathUtils.lerp(topOrigin.y, tipY, 0.58),
+      topOrigin.z + Math.sin(az) * reach * 0.52
+    );
+    const tipPt = new THREE.Vector3(
+      topOrigin.x + Math.cos(az) * reach,
+      tipY,
+      topOrigin.z + Math.sin(az) * reach
+    );
+    const bCurve = new THREE.CatmullRomCurve3([topOrigin, midPt, tipPt]);
+    const bGeo = createTaperedTube(bCurve, 10, 0.095 * scale, 0.032 * scale, 7);
+    geos.push(bGeo);
+    const branch = new THREE.Mesh(bGeo, mats.hardwoodBark);
+    branch.castShadow = true;
+    tree.add(branch);
+
+    // 6 multi-angled curved foliage sprig cards clustered naturally around each branch tip
+    for (let s = 0; s < 6; s++) {
+      const sAng = (s / 6) * Math.PI * 2 + b * 0.8;
+      const rad = (0.35 + (s % 2) * 0.34) * scale;
+      const card = new THREE.Mesh(sprigGeo, mats.canopyLeaf);
+      card.position.set(
+        tipPt.x + Math.cos(sAng) * rad,
+        tipPt.y + ((s % 3) - 1) * 0.28 * scale,
+        tipPt.z + Math.sin(sAng) * rad
+      );
+      card.rotation.set(
+        -0.45 + ((s % 3) - 1) * 0.42,
+        sAng + Math.PI * 0.35,
+        ((b + s) % 2 === 0 ? 1 : -1) * 0.32
+      );
+      card.scale.setScalar(0.82 + ((b + s) % 4) * 0.14);
+      card.castShadow = true;
+      card.receiveShadow = true;
+      tree.add(card);
+    }
+  }
+
+  // Crown apex sprigs
+  for (let c = 0; c < 6; c++) {
+    const ang = (c / 6) * Math.PI * 2;
+    const card = new THREE.Mesh(sprigGeo, mats.canopyLeaf);
+    card.position.set(
+      Math.cos(ang) * 0.55 * scale,
+      trunkH + 1.55 * scale + (c % 2) * 0.25 * scale,
+      Math.sin(ang) * 0.55 * scale
+    );
+    card.rotation.set(-0.55 + (c % 2) * 0.35, ang, 0.2 * (c % 2 === 0 ? 1 : -1));
+    card.scale.setScalar(0.95);
+    card.castShadow = true;
+    tree.add(card);
+  }
+
+  return tree;
+}
+
+// Hyper-Realistic Botanical Shrub Rosette (Arched Fern/Heliconia Blades + Pebble Soil Bed — Zero Dodecahedrons)
 function createGardenShrub(
   geos: THREE.BufferGeometry[],
-  extraMats: THREE.Material[],
-  scale = 1
+  mats: ProceduralMaterialSet,
+  scale = 1,
+  seed = 1
 ): THREE.Group {
   const shrub = new THREE.Group();
-  const leafDark = new THREE.MeshStandardMaterial({ color: 0x355c2e, roughness: 0.78 });
-  const leafLight = new THREE.MeshStandardMaterial({ color: 0x568742, roughness: 0.72 });
-  extraMats.push(leafDark, leafLight);
 
-  const puffs = [
-    [0, 0.34, 0, 0.42, leafDark],
-    [0.28, 0.26, 0.18, 0.3, leafLight],
-    [-0.25, 0.28, -0.15, 0.32, leafLight],
-    [0.05, 0.46, -0.12, 0.28, leafLight],
-  ] as const;
+  const shadowGeo = new THREE.PlaneGeometry(1.5 * scale, 1.5 * scale);
+  geos.push(shadowGeo);
+  const shadow = new THREE.Mesh(shadowGeo, mats.contactShadow);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.012;
+  shrub.add(shadow);
 
-  for (const [px, py, pz, r, mat] of puffs) {
-    const g = new THREE.DodecahedronGeometry(r * scale, 1);
-    geos.push(g);
-    const m = new THREE.Mesh(g, mat);
-    m.position.set(px * scale, py * scale, pz * scale);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    shrub.add(m);
+  const bedGeo = new THREE.CylinderGeometry(0.48 * scale, 0.58 * scale, 0.08 * scale, 12);
+  geos.push(bedGeo);
+  const bed = new THREE.Mesh(bedGeo, mats.soilMat);
+  bed.position.y = 0.03 * scale;
+  bed.receiveShadow = true;
+  shrub.add(bed);
+
+  // Curved botanical blade cluster geometry
+  const bladeGeo = createArchedFrondGeometry(0.54 * scale, 0.85 * scale);
+  geos.push(bladeGeo);
+
+  for (let i = 0; i < 8; i++) {
+    const az = (i / 8) * Math.PI * 2 + seed * 0.5;
+    const blade = new THREE.Mesh(bladeGeo, mats.shrubLeaf);
+    blade.position.set(Math.cos(az) * 0.08 * scale, 0.06 * scale, Math.sin(az) * 0.08 * scale);
+    blade.rotation.y = az;
+    blade.rotation.x = -0.32 + (i % 3) * 0.14;
+    blade.scale.setScalar(0.85 + (i % 3) * 0.12);
+    blade.castShadow = true;
+    blade.receiveShadow = true;
+    shrub.add(blade);
   }
+
   return shrub;
+}
+
+// Hyper-Realistic Potted Indoor Monstera Deliciosa (Ribbed Lathe Planter + Curved Petioles + Split Leaves)
+function createIndoorMonstera(
+  geos: THREE.BufferGeometry[],
+  mats: ProceduralMaterialSet,
+  extraMats: THREE.Material[]
+): THREE.Group {
+  const plant = new THREE.Group();
+  const potMat = new THREE.MeshPhysicalMaterial({ color: 0xf1ede5, roughness: 0.38, clearcoat: 0.25 });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3b6332, roughness: 0.65 });
+  extraMats.push(potMat, stemMat);
+
+  const potPts = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.15, 0),
+    new THREE.Vector2(0.2, 0.24),
+    new THREE.Vector2(0.21, 0.36),
+    new THREE.Vector2(0.18, 0.36),
+    new THREE.Vector2(0.17, 0.3),
+    new THREE.Vector2(0, 0.3),
+  ];
+  const potGeo = new THREE.LatheGeometry(potPts, 18);
+  const soilGeo = new THREE.CylinderGeometry(0.175, 0.175, 0.03, 14);
+  const leafGeo = createCuppedSprigGeometry(0.36);
+  geos.push(potGeo, soilGeo, leafGeo);
+
+  const pot = new THREE.Mesh(potGeo, potMat);
+  pot.castShadow = true;
+  pot.receiveShadow = true;
+  const soil = new THREE.Mesh(soilGeo, mats.soilMat);
+  soil.position.y = 0.31;
+  plant.add(pot, soil);
+
+  for (let i = 0; i < 7; i++) {
+    const ang = (i / 7) * Math.PI * 2 + 0.3;
+    const h = 0.56 + (i % 3) * 0.14;
+    const reach = 0.22 + (i % 2) * 0.12;
+    const tip = new THREE.Vector3(Math.cos(ang) * reach, h, Math.sin(ang) * reach);
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.31, 0),
+      new THREE.Vector3(tip.x * 0.45, 0.45 + (i % 2) * 0.08, tip.z * 0.45),
+      tip,
+    ]);
+    const stemGeo = new THREE.TubeGeometry(stemCurve, 8, 0.011, 6, false);
+    geos.push(stemGeo);
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.castShadow = true;
+    plant.add(stem);
+
+    const leaf = new THREE.Mesh(leafGeo, mats.monsteraLeaf);
+    leaf.position.copy(tip);
+    leaf.rotation.set(-0.85 + (i % 3) * 0.18, ang + Math.PI, 0);
+    leaf.castShadow = true;
+    plant.add(leaf);
+  }
+
+  return plant;
 }
 
 function createRoomFurniture(
@@ -120,25 +412,22 @@ function createRoomFurniture(
   const yBase = (room.floor - 1) * 3.5 + 0.22;
   group.position.set(room.x, yBase, room.z);
 
-  const fabricLinen = new THREE.MeshStandardMaterial({ color: 0xdbd5cb, roughness: 0.9, metalness: 0.02 });
-  const fabricCharcoal = new THREE.MeshStandardMaterial({ color: 0x3f4652, roughness: 0.86, metalness: 0.04 });
-  const cushionAccent = new THREE.MeshStandardMaterial({ color: 0x9b5d3b, roughness: 0.85, metalness: 0.02 });
-  const rugMat = new THREE.MeshStandardMaterial({ color: 0xc9c2b6, roughness: 0.95, metalness: 0.0 });
-  const counterMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.32, metalness: 0.2 });
-  const ceramicWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.06 });
-  const brassMat = new THREE.MeshPhysicalMaterial({ color: 0xd4af6a, metalness: 0.9, roughness: 0.22 });
-  extraMats.push(fabricLinen, fabricCharcoal, cushionAccent, rugMat, counterMat, ceramicWhite, brassMat);
+  const counterMat = new THREE.MeshPhysicalMaterial({ color: 0x262b33, roughness: 0.28, metalness: 0.22, clearcoat: 0.3 });
+  const ceramicWhite = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.14, metalness: 0.04, clearcoat: 0.7 });
+  extraMats.push(counterMat, ceramicWhite);
 
-  const addBox = (
+  const addRounded = (
     w: number,
     h: number,
     d: number,
     x: number,
     y: number,
     z: number,
-    mat: THREE.Material
+    mat: THREE.Material,
+    radius = 0.03
   ) => {
-    const g = new THREE.BoxGeometry(w, h, d);
+    const r = Math.min(radius, w * 0.25, h * 0.25, d * 0.25);
+    const g = new RoundedBoxGeometry(w, h, d, 3, r);
     geos.push(g);
     const m = new THREE.Mesh(g, mat);
     m.position.set(x, y, z);
@@ -149,153 +438,176 @@ function createRoomFurniture(
   };
 
   if (room.type === 'living') {
-    // Textured rug
-    addBox(3.1, 0.025, 2.3, 0, 0.015, -0.2, rugMat);
-    // Timber sofa base + legs
-    addBox(2.8, 0.12, 0.98, 0, 0.14, -1.15, mats.wood);
-    // Cushioned seats (3 segments)
-    for (let i = -1; i <= 1; i++) {
-      addBox(0.88, 0.22, 0.86, i * 0.91, 0.31, -1.12, fabricLinen);
-      addBox(0.86, 0.44, 0.2, i * 0.91, 0.56, -1.46, fabricLinen);
+    // Textured woven area rug
+    addRounded(3.2, 0.025, 2.35, 0, 0.015, -0.2, mats.rugMat, 0.01);
+    // Sculpted solid teak sofa plinth + turned brass legs
+    addRounded(2.84, 0.1, 0.98, 0, 0.14, -1.15, mats.wood, 0.025);
+    for (const lx of [-1.28, 1.28]) {
+      for (const lz of [-1.56, -0.74]) {
+        const legGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.1, 8);
+        geos.push(legGeo);
+        const leg = new THREE.Mesh(legGeo, mats.brass);
+        leg.position.set(lx, 0.05, lz);
+        group.add(leg);
+      }
     }
-    // Throw cushions
-    addBox(0.36, 0.34, 0.14, -1.05, 0.54, -1.25, cushionAccent);
-    addBox(0.36, 0.34, 0.14, 1.05, 0.54, -1.25, cushionAccent);
-    // Armrests
-    addBox(0.18, 0.46, 0.98, -1.42, 0.38, -1.15, fabricLinen);
-    addBox(0.18, 0.46, 0.98, 1.42, 0.38, -1.15, fabricLinen);
-    // Marble & brass coffee table + ceramic vase
-    addBox(1.3, 0.04, 0.78, 0, 0.36, 0.1, mats.marble);
-    addBox(1.1, 0.34, 0.6, 0, 0.17, 0.1, brassMat);
-    const vaseGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.26, 12);
+    // Softly upholstered linen cushions (beveled RoundedBoxGeometry + cloth sheen)
+    for (let i = -1; i <= 1; i++) {
+      addRounded(0.88, 0.22, 0.86, i * 0.91, 0.31, -1.12, mats.fabricLinen, 0.06);
+      addRounded(0.86, 0.44, 0.22, i * 0.91, 0.56, -1.45, mats.fabricLinen, 0.07);
+    }
+    addRounded(0.38, 0.34, 0.15, -1.04, 0.54, -1.24, mats.cushionAccent, 0.05);
+    addRounded(0.38, 0.34, 0.15, 1.04, 0.54, -1.24, mats.cushionAccent, 0.05);
+    addRounded(0.18, 0.46, 0.98, -1.44, 0.38, -1.15, mats.fabricLinen, 0.05);
+    addRounded(0.18, 0.46, 0.98, 1.44, 0.38, -1.15, mats.fabricLinen, 0.05);
+
+    // Sculpted marble & brass coffee table + Lathe ceramic vase
+    addRounded(1.32, 0.045, 0.8, 0, 0.36, 0.1, mats.marble, 0.018);
+    addRounded(1.06, 0.32, 0.58, 0, 0.17, 0.1, mats.brass, 0.02);
+    const vasePts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.07, 0),
+      new THREE.Vector2(0.11, 0.1),
+      new THREE.Vector2(0.095, 0.22),
+      new THREE.Vector2(0.055, 0.29),
+      new THREE.Vector2(0.07, 0.32),
+    ];
+    const vaseGeo = new THREE.LatheGeometry(vasePts, 18);
     geos.push(vaseGeo);
     const vase = new THREE.Mesh(vaseGeo, ceramicWhite);
-    vase.position.set(-0.2, 0.5, 0.1);
+    vase.position.set(-0.22, 0.385, 0.1);
     vase.castShadow = true;
     group.add(vase);
 
-    // Fluted wood TV feature wall & console + warm backlight strip
+    // Fluted wood TV feature wall & console + warm LED backlight
     for (let s = -7; s <= 7; s++) {
-      addBox(0.06, 2.6, 0.05, s * 0.16, 1.3, 2.02, mats.wood);
+      addRounded(0.06, 2.6, 0.05, s * 0.16, 1.3, 2.02, mats.wood, 0.01);
     }
-    addBox(2.5, 0.42, 0.46, 0, 0.21, 1.82, mats.wood);
-    addBox(1.65, 0.92, 0.05, 0, 1.15, 1.92, mats.trim);
-    addBox(1.55, 0.82, 0.015, 0, 1.15, 1.96, mats.emissiveWarm);
-    // Framed minimalist wall art behind sofa
-    addBox(0.9, 1.1, 0.04, -0.58, 1.75, -1.78, mats.trim);
-    addBox(0.8, 1.0, 0.045, -0.58, 1.75, -1.77, ceramicWhite);
-    addBox(0.9, 1.1, 0.04, 0.58, 1.75, -1.78, mats.trim);
-    addBox(0.8, 1.0, 0.045, 0.58, 1.75, -1.77, cushionAccent);
-    // Potted indoor monstera plant
-    const potGeo = new THREE.CylinderGeometry(0.18, 0.14, 0.34, 12);
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b6e35, roughness: 0.65 });
-    extraMats.push(leafMat);
-    geos.push(potGeo);
-    const pot = new THREE.Mesh(potGeo, ceramicWhite);
-    pot.position.set(-1.95, 0.17, -1.35);
-    pot.castShadow = true;
-    group.add(pot);
-    const leafGeo = new THREE.DodecahedronGeometry(0.28, 1);
-    geos.push(leafGeo);
-    const foliage = new THREE.Mesh(leafGeo, leafMat);
-    foliage.position.set(-1.95, 0.55, -1.35);
-    foliage.scale.set(1.1, 1.35, 1.1);
-    foliage.castShadow = true;
-    group.add(foliage);
-    // Floor lamp with warm glowing shade
-    const poleGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.65, 8);
-    const shadeGeo = new THREE.CylinderGeometry(0.16, 0.24, 0.28, 16);
-    geos.push(poleGeo, shadeGeo);
-    const pole = new THREE.Mesh(poleGeo, brassMat);
+    addRounded(2.5, 0.42, 0.46, 0, 0.21, 1.82, mats.wood, 0.02);
+    addRounded(1.65, 0.92, 0.05, 0, 1.15, 1.92, mats.trim, 0.015);
+    addRounded(1.55, 0.82, 0.015, 0, 1.15, 1.96, mats.emissiveWarm, 0.005);
+
+    // Framed minimalist gallery artwork behind sofa
+    addRounded(0.9, 1.1, 0.04, -0.58, 1.75, -1.78, mats.trim, 0.01);
+    addRounded(0.8, 1.0, 0.045, -0.58, 1.75, -1.77, ceramicWhite, 0.005);
+    addRounded(0.9, 1.1, 0.04, 0.58, 1.75, -1.78, mats.trim, 0.01);
+    addRounded(0.8, 1.0, 0.045, 0.58, 1.75, -1.77, mats.cushionAccent, 0.005);
+
+    // Real Potted Indoor Monstera Plant (fenestrated leaves + ribbed planter)
+    const monstera = createIndoorMonstera(geos, mats, extraMats);
+    monstera.position.set(-1.95, 0.01, -1.35);
+    group.add(monstera);
+
+    // Sculpted brass floor lamp with warm glowing shade
+    const poleGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.65, 10);
+    const baseGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.03, 18);
+    const shadeGeo = new THREE.CylinderGeometry(0.15, 0.24, 0.28, 20);
+    geos.push(poleGeo, baseGeo, shadeGeo);
+    const base = new THREE.Mesh(baseGeo, mats.marble);
+    base.position.set(1.85, 0.015, -1.25);
+    const pole = new THREE.Mesh(poleGeo, mats.brass);
     pole.position.set(1.85, 0.85, -1.25);
     const shade = new THREE.Mesh(shadeGeo, mats.emissiveWarm);
     shade.position.set(1.85, 1.68, -1.25);
-    group.add(pole, shade);
+    group.add(base, pole, shade);
   } else if (room.type === 'bedroom') {
     const bw = Math.min(2.1, room.width * 0.54);
     const bd = Math.min(2.15, room.depth * 0.58);
-    // Area rug under bed
-    addBox(bw + 0.8, 0.02, bd + 0.4, 0, 0.01, 0.1, rugMat);
-    // Bed frame + fluted timber headboard
-    addBox(bw + 0.12, 0.22, bd + 0.08, 0, 0.18, 0, mats.wood);
-    addBox(bw + 0.4, 1.2, 0.1, 0, 0.62, -bd / 2 - 0.02, mats.wood);
-    // Mattress + layered duvet
-    addBox(bw - 0.06, 0.22, bd - 0.06, 0, 0.38, 0.02, ceramicWhite);
-    addBox(bw + 0.02, 0.24, bd * 0.62, 0, 0.4, bd * 0.2, fabricCharcoal);
-    // Pillows
-    addBox(0.68, 0.14, 0.42, -0.46, 0.55, -bd / 2 + 0.35, ceramicWhite);
-    addBox(0.68, 0.14, 0.42, 0.46, 0.55, -bd / 2 + 0.35, ceramicWhite);
-    // Nightstands + warm bedside lamps
+    addRounded(bw + 0.85, 0.02, bd + 0.45, 0, 0.01, 0.1, mats.rugMat, 0.01);
+    addRounded(bw + 0.14, 0.22, bd + 0.1, 0, 0.18, 0, mats.wood, 0.03);
+    addRounded(bw + 0.42, 1.2, 0.1, 0, 0.62, -bd / 2 - 0.02, mats.wood, 0.03);
+    addRounded(bw - 0.06, 0.22, bd - 0.06, 0, 0.38, 0.02, ceramicWhite, 0.05);
+    addRounded(bw + 0.02, 0.24, bd * 0.62, 0, 0.4, bd * 0.2, mats.fabricCharcoal, 0.06);
+    addRounded(0.68, 0.14, 0.42, -0.46, 0.55, -bd / 2 + 0.35, mats.fabricLinen, 0.05);
+    addRounded(0.68, 0.14, 0.42, 0.46, 0.55, -bd / 2 + 0.35, mats.fabricLinen, 0.05);
     for (const side of [-1, 1]) {
       const nx = side * (bw / 2 + 0.42);
       const nz = -bd / 2 + 0.24;
-      addBox(0.46, 0.46, 0.42, nx, 0.23, nz, mats.wood);
-      const lampGeo = new THREE.CylinderGeometry(0.1, 0.13, 0.2, 12);
+      addRounded(0.46, 0.46, 0.42, nx, 0.23, nz, mats.wood, 0.02);
+      const lampGeo = new THREE.CylinderGeometry(0.1, 0.13, 0.2, 16);
       geos.push(lampGeo);
       const lamp = new THREE.Mesh(lampGeo, mats.emissiveWarm);
       lamp.position.set(nx, 0.58, nz);
       group.add(lamp);
     }
   } else if (room.type === 'kitchen') {
-    // Waterfall marble island + bar stools + brass pendants
     const iw = Math.min(2.3, room.width * 0.72);
-    addBox(iw, 0.9, 0.86, 0, 0.45, 0.35, counterMat);
-    addBox(iw + 0.06, 0.06, 0.9, 0, 0.92, 0.35, mats.marble);
-    // Pendant lights above island
-    const pendGeo = new THREE.CylinderGeometry(0.14, 0.18, 0.2, 14);
-    geos.push(pendGeo);
+    addRounded(iw, 0.9, 0.86, 0, 0.45, 0.35, counterMat, 0.02);
+    addRounded(iw + 0.06, 0.06, 0.9, 0, 0.92, 0.35, mats.marble, 0.02);
+    const pendPts = [
+      new THREE.Vector2(0, 0.2),
+      new THREE.Vector2(0.06, 0.2),
+      new THREE.Vector2(0.18, 0.06),
+      new THREE.Vector2(0.19, 0),
+    ];
+    const pendGeo = new THREE.LatheGeometry(pendPts, 18);
+    const cordGeo = new THREE.CylinderGeometry(0.008, 0.008, 1.15, 6);
+    geos.push(pendGeo, cordGeo);
     for (const px of [-0.55, 0.55]) {
-      const p = new THREE.Mesh(pendGeo, mats.emissiveWarm);
-      p.position.set(px, 2.25, 0.35);
-      group.add(p);
+      const p = new THREE.Mesh(pendGeo, mats.brass);
+      p.position.set(px, 2.15, 0.35);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mats.emissiveWarm);
+      geos.push(bulb.geometry);
+      bulb.position.set(px, 2.16, 0.35);
+      const cord = new THREE.Mesh(cordGeo, mats.trim);
+      cord.position.set(px, 2.85, 0.35);
+      group.add(p, bulb, cord);
     }
-    // Bar stools
     for (const sx of [-0.65, 0, 0.65]) {
-      addBox(0.36, 0.08, 0.36, sx, 0.65, 1.0, mats.wood);
-      addBox(0.06, 0.62, 0.06, sx, 0.31, 1.0, mats.trim);
+      addRounded(0.36, 0.08, 0.36, sx, 0.65, 1.0, mats.wood, 0.03);
+      addRounded(0.06, 0.62, 0.06, sx, 0.31, 1.0, mats.trim, 0.01);
     }
-    // Back kitchen cabinetry, cooktop, range hood & refrigerator
     const cw = Math.min(2.8, room.width * 0.86);
-    addBox(cw, 0.9, 0.66, -0.15, 0.45, -room.depth / 2 + 0.48, mats.wood);
-    addBox(cw, 0.05, 0.7, -0.15, 0.92, -room.depth / 2 + 0.48, mats.marble);
-    addBox(0.75, 0.03, 0.45, -0.3, 0.95, -room.depth / 2 + 0.48, mats.trim); // Cooktop
-    addBox(0.85, 0.5, 0.48, -0.3, 2.15, -room.depth / 2 + 0.42, mats.steel); // Range hood
-    addBox(0.76, 1.95, 0.68, cw / 2 + 0.2, 0.98, -room.depth / 2 + 0.5, mats.steel); // Double-door fridge
-    addBox(cw - 0.9, 0.72, 0.38, -0.25, 2.1, -room.depth / 2 + 0.34, counterMat);
+    addRounded(cw, 0.9, 0.66, -0.15, 0.45, -room.depth / 2 + 0.48, mats.wood, 0.02);
+    addRounded(cw, 0.05, 0.7, -0.15, 0.92, -room.depth / 2 + 0.48, mats.marble, 0.015);
+    addRounded(0.75, 0.03, 0.45, -0.3, 0.95, -room.depth / 2 + 0.48, mats.trim, 0.01);
+    addRounded(0.85, 0.5, 0.48, -0.3, 2.15, -room.depth / 2 + 0.42, mats.steel, 0.02);
+    addRounded(0.76, 1.95, 0.68, cw / 2 + 0.2, 0.98, -room.depth / 2 + 0.5, mats.steel, 0.03);
+    addRounded(cw - 0.9, 0.72, 0.38, -0.25, 2.1, -room.depth / 2 + 0.34, counterMat, 0.02);
   } else if (room.type === 'bathroom') {
-    addBox(1.15, 0.78, 0.5, -room.width * 0.16, 0.39, -room.depth * 0.25, mats.wood);
-    addBox(0.55, 0.14, 0.38, -room.width * 0.16, 0.85, -room.depth * 0.25, ceramicWhite);
-    // Floating mirror with warm backlit LED halo
-    addBox(0.95, 0.85, 0.025, -room.width * 0.16, 1.5, -room.depth * 0.42, mats.emissiveWarm);
-    addBox(0.88, 0.78, 0.03, -room.width * 0.16, 1.5, -room.depth * 0.4, mats.steel);
-    // WC & rain shower enclosure
-    addBox(0.4, 0.42, 0.62, room.width * 0.2, 0.21, -room.depth * 0.2, ceramicWhite);
-    addBox(0.04, 2.05, Math.min(1.1, room.depth * 0.44), 0, 1.03, room.depth * 0.22, mats.glass);
-    addBox(0.24, 0.04, 0.24, room.width * 0.22, 2.15, room.depth * 0.25, mats.steel);
+    addRounded(1.15, 0.78, 0.5, -room.width * 0.16, 0.39, -room.depth * 0.25, mats.wood, 0.02);
+    const basinPts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.15, 0),
+      new THREE.Vector2(0.24, 0.08),
+      new THREE.Vector2(0.25, 0.15),
+      new THREE.Vector2(0.21, 0.15),
+      new THREE.Vector2(0.18, 0.04),
+      new THREE.Vector2(0, 0.04),
+    ];
+    const basinGeo = new THREE.LatheGeometry(basinPts, 18);
+    geos.push(basinGeo);
+    const basin = new THREE.Mesh(basinGeo, ceramicWhite);
+    basin.position.set(-room.width * 0.16, 0.78, -room.depth * 0.25);
+    basin.castShadow = true;
+    group.add(basin);
+    addRounded(0.95, 0.85, 0.025, -room.width * 0.16, 1.5, -room.depth * 0.42, mats.emissiveWarm, 0.01);
+    addRounded(0.88, 0.78, 0.03, -room.width * 0.16, 1.5, -room.depth * 0.4, mats.steel, 0.01);
+    addRounded(0.4, 0.42, 0.62, room.width * 0.2, 0.21, -room.depth * 0.2, ceramicWhite, 0.06);
+    addRounded(0.04, 2.05, Math.min(1.1, room.depth * 0.44), 0, 1.03, room.depth * 0.22, mats.glass, 0.005);
+    addRounded(0.24, 0.04, 0.24, room.width * 0.22, 2.15, room.depth * 0.25, mats.steel, 0.01);
   } else if (room.type === 'terrace') {
-    // Outdoor dining table + chairs + sun lounger + timber pergola beams
-    addBox(1.9, 0.07, 1.0, -0.95, 0.74, -0.25, mats.wood);
-    addBox(0.08, 0.72, 0.88, -1.75, 0.36, -0.25, mats.trim);
-    addBox(0.08, 0.72, 0.88, -0.15, 0.36, -0.25, mats.trim);
+    addRounded(1.9, 0.07, 1.0, -0.95, 0.74, -0.25, mats.wood, 0.02);
+    addRounded(0.08, 0.72, 0.88, -1.75, 0.36, -0.25, mats.trim, 0.01);
+    addRounded(0.08, 0.72, 0.88, -0.15, 0.36, -0.25, mats.trim, 0.01);
     for (const cx of [-1.4, -0.5]) {
-      addBox(0.45, 0.42, 0.45, cx, 0.21, -0.95, mats.wood);
-      addBox(0.45, 0.42, 0.45, cx, 0.21, 0.5, mats.wood);
+      addRounded(0.45, 0.42, 0.45, cx, 0.21, -0.95, mats.wood, 0.025);
+      addRounded(0.45, 0.42, 0.45, cx, 0.21, 0.5, mats.wood, 0.025);
     }
-    // Lounge daybed
-    addBox(2.0, 0.24, 0.88, 1.45, 0.18, 0.75, mats.wood);
-    addBox(1.9, 0.16, 0.82, 1.45, 0.38, 0.75, fabricLinen);
-    // Glass pool-side safety balustrade + stainless spigots along south edge
-    addBox(room.width - 0.5, 0.95, 0.03, 0, 0.48, room.depth / 2 - 0.08, mats.glass);
-    addBox(room.width - 0.45, 0.04, 0.05, 0, 0.96, room.depth / 2 - 0.08, mats.steel);
+    addRounded(2.0, 0.22, 0.88, 1.45, 0.17, 0.75, mats.wood, 0.03);
+    addRounded(1.9, 0.16, 0.82, 1.45, 0.36, 0.75, mats.fabricLinen, 0.05);
+    // Frameless tempered glass pool safety balustrade with stainless spigots
+    addRounded(room.width - 0.5, 0.95, 0.03, 0, 0.48, room.depth / 2 - 0.08, mats.glass, 0.005);
+    addRounded(room.width - 0.45, 0.04, 0.05, 0, 0.96, room.depth / 2 - 0.08, mats.steel, 0.01);
     for (let sx = -room.width / 2 + 0.5; sx <= room.width / 2 - 0.5; sx += 1.4) {
-      addBox(0.06, 0.18, 0.06, sx, 0.09, room.depth / 2 - 0.08, mats.steel);
+      addRounded(0.06, 0.18, 0.06, sx, 0.09, room.depth / 2 - 0.08, mats.steel, 0.01);
     }
   } else if (room.type === 'office') {
-    addBox(1.7, 0.06, 0.78, 0, 0.74, -0.35, mats.wood);
-    addBox(0.06, 0.72, 0.7, -0.75, 0.36, -0.35, mats.trim);
-    addBox(0.06, 0.72, 0.7, 0.75, 0.36, -0.35, mats.trim);
-    addBox(0.56, 0.48, 0.56, 0, 0.44, 0.4, fabricCharcoal);
-    addBox(0.65, 0.4, 0.03, 0, 1.0, -0.45, mats.trim); // Ultrawide studio monitor
+    addRounded(1.7, 0.06, 0.78, 0, 0.74, -0.35, mats.wood, 0.02);
+    addRounded(0.06, 0.72, 0.7, -0.75, 0.36, -0.35, mats.trim, 0.01);
+    addRounded(0.06, 0.72, 0.7, 0.75, 0.36, -0.35, mats.trim, 0.01);
+    addRounded(0.56, 0.48, 0.56, 0, 0.44, 0.4, mats.fabricCharcoal, 0.06);
+    addRounded(0.68, 0.4, 0.03, 0, 1.0, -0.45, mats.trim, 0.01);
   }
 
   return group;
@@ -320,8 +632,6 @@ function buildSegmentedWall(
   wallGroup.rotation.y = -angle;
 
   const openings = [...(wall.openings || [])].sort((a, b) => a.offsetRatio - b.offsetRatio);
-
-  // Alternate exterior feature walls with stone/concrete cladding motif!
   const wallMat = wall.isExterior && wallIndex % 2 === 1 ? mats.facadeAccent : mats.wall;
 
   const addSolidSegment = (xStart: number, xEnd: number, yBottom: number, yTop: number) => {
@@ -336,7 +646,6 @@ function buildSegmentedWall(
     mesh.receiveShadow = true;
     wallGroup.add(mesh);
 
-    // Baseboard skirting trim (plint lantai) along bottom of solid walls
     if (yBottom < 0.05) {
       const skirtGeo = new THREE.BoxGeometry(segLen, 0.1, wall.thickness + 0.025);
       geos.push(skirtGeo);
@@ -368,9 +677,9 @@ function buildSegmentedWall(
     const frameThick = 0.06;
     const opCenter = (opStart + opEnd) / 2;
 
-    const topFrameGeo = new THREE.BoxGeometry(actualW, frameThick, wall.thickness + 0.04);
-    const botFrameGeo = new THREE.BoxGeometry(actualW, frameThick, wall.thickness + 0.04);
-    const sideFrameGeo = new THREE.BoxGeometry(frameThick, actualH, wall.thickness + 0.04);
+    const topFrameGeo = new THREE.BoxGeometry(actualW, frameThick, wall.thickness + 0.045);
+    const botFrameGeo = new THREE.BoxGeometry(actualW, frameThick, wall.thickness + 0.045);
+    const sideFrameGeo = new THREE.BoxGeometry(frameThick, actualH, wall.thickness + 0.045);
     geos.push(topFrameGeo, botFrameGeo, sideFrameGeo);
 
     const frameMat = op.type === 'door' ? mats.wood : mats.trim;
@@ -402,7 +711,7 @@ function buildSegmentedWall(
 
       const handleGeo = new THREE.BoxGeometry(0.15, 0.03, 0.1);
       geos.push(handleGeo);
-      const handle = new THREE.Mesh(handleGeo, mats.steel);
+      const handle = new THREE.Mesh(handleGeo, mats.brass);
       handle.position.set(opEnd - 0.16, op.sillHeight + 1.02, 0);
       wallGroup.add(handle);
     } else {
@@ -429,7 +738,6 @@ function buildSegmentedWall(
 
   addSolidSegment(cursor, len, 0, wall.height);
 
-  // Add vertical architectural timber louvers (kisi-kisi) accent on select exterior walls
   if (wall.isExterior && wallIndex === 1 && len > 4) {
     const slatGeo = new THREE.BoxGeometry(0.05, wall.height - 0.2, 0.14);
     geos.push(slatGeo);
@@ -465,21 +773,19 @@ export function buildBimScene(
 
   root.add(siteGroup, structGroup, archGroup, furnitureGroup, mepGroup, roofGroup, pinsGroup);
 
-  // 1. Expansive Lush Site Terrain, Lawn, Stepping Stones & Reflecting Pool
-  const outerGroundMat = new THREE.MeshStandardMaterial({ color: 0x62774f, roughness: 0.95, metalness: 0.0 });
-  const poolTileMat = new THREE.MeshStandardMaterial({ color: 0x1e434d, roughness: 0.35, metalness: 0.05 });
-  extraMats.push(outerGroundMat, poolTileMat);
-
-  const groundGeo = new THREE.PlaneGeometry(180, 180);
-  geos.push(groundGeo);
-  const groundMesh = new THREE.Mesh(groundGeo, outerGroundMat);
+  // 1. Expansive Lush Site Terrain, Lawn, Stepping Stones & Caustic Reflecting Pool
+  const outerGroundGeo = new THREE.PlaneGeometry(220, 220);
+  geos.push(outerGroundGeo);
+  const outerGroundMat = new THREE.MeshStandardMaterial({ color: 0x5c7249, roughness: 0.96, metalness: 0.0 });
+  extraMats.push(outerGroundMat);
+  const groundMesh = new THREE.Mesh(outerGroundGeo, outerGroundMat);
   groundMesh.rotation.x = -Math.PI / 2;
   groundMesh.position.y = -0.02;
   groundMesh.receiveShadow = true;
   siteGroup.add(groundMesh);
 
-  const lotW = Math.max(28, data.widthM + 12);
-  const lotD = Math.max(20, data.depthM + 11);
+  const lotW = Math.max(29, data.widthM + 12.5);
+  const lotD = Math.max(21, data.depthM + 11.5);
   const lawnGeo = new THREE.BoxGeometry(lotW, 0.05, lotD);
   geos.push(lawnGeo);
   const lawnMesh = new THREE.Mesh(lawnGeo, mats.grass);
@@ -487,13 +793,13 @@ export function buildBimScene(
   lawnMesh.receiveShadow = true;
   siteGroup.add(lawnMesh);
 
-  // Reflecting Pool with Coping Edge & Floating Stepping Pavers
+  // Caustic Pool & Infinity Coping Edge
   const poolW = Math.min(9.0, data.widthM * 0.48);
   const poolD = 3.6;
   const poolX = data.widthM * 0.22;
   const poolZ = data.depthM / 2 + 2.35;
 
-  const poolBorderGeo = new THREE.BoxGeometry(poolW + 0.4, 0.16, poolD + 0.4);
+  const poolBorderGeo = new RoundedBoxGeometry(poolW + 0.44, 0.16, poolD + 0.44, 2, 0.02);
   const poolBaseGeo = new THREE.BoxGeometry(poolW, 0.17, poolD);
   const waterGeo = new THREE.PlaneGeometry(poolW - 0.08, poolD - 0.08);
   geos.push(poolBorderGeo, poolBaseGeo, waterGeo);
@@ -503,18 +809,27 @@ export function buildBimScene(
   poolBorder.receiveShadow = true;
   siteGroup.add(poolBorder);
 
-  const poolBase = new THREE.Mesh(poolBaseGeo, poolTileMat);
+  const poolBase = new THREE.Mesh(poolBaseGeo, mats.poolTile);
   poolBase.position.set(poolX, 0.065, poolZ);
   poolBase.receiveShadow = true;
   siteGroup.add(poolBase);
 
   const waterMesh = new THREE.Mesh(waterGeo, mats.water);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.set(poolX, 0.16, poolZ);
+  waterMesh.position.set(poolX, 0.165, poolZ);
   siteGroup.add(waterMesh);
 
-  // Floating concrete stepping stones across/along pool
-  const stepGeo = new THREE.BoxGeometry(1.15, 0.08, 0.72);
+  // Underwater pool niche lights
+  const poolLedGeo = new THREE.BoxGeometry(0.24, 0.08, 0.03);
+  geos.push(poolLedGeo);
+  for (const lx of [poolX - poolW * 0.28, poolX + poolW * 0.28]) {
+    const led = new THREE.Mesh(poolLedGeo, mats.emissiveWarm);
+    led.position.set(lx, 0.11, poolZ - poolD / 2 + 0.06);
+    siteGroup.add(led);
+  }
+
+  // Concrete Stepping Stones along pool & walkway
+  const stepGeo = new RoundedBoxGeometry(1.15, 0.08, 0.72, 2, 0.018);
   geos.push(stepGeo);
   for (let i = 0; i < 4; i++) {
     const step = new THREE.Mesh(stepGeo, mats.paver);
@@ -524,8 +839,7 @@ export function buildBimScene(
     siteGroup.add(step);
   }
 
-  // Garden Pathway Pavers on the West/Front Lawn
-  const pathStoneGeo = new THREE.BoxGeometry(1.2, 0.06, 0.85);
+  const pathStoneGeo = new RoundedBoxGeometry(1.2, 0.06, 0.85, 2, 0.015);
   geos.push(pathStoneGeo);
   for (let i = 0; i < 5; i++) {
     const p = new THREE.Mesh(pathStoneGeo, mats.paver);
@@ -534,22 +848,33 @@ export function buildBimScene(
     siteGroup.add(p);
   }
 
-  // Tropical Palm Trees & Garden Shrubs + Bollard Lights
-  const palmSpots: Array<[number, number, number]> = [
-    [-lotW / 2 + 2.2, -lotD / 2 + 2.2, 1.15],
-    [lotW / 2 - 2.2, -lotD / 2 + 2.4, 1.0],
-    [-lotW / 2 + 2.4, lotD / 2 - 2.0, 1.05],
-    [lotW / 2 - 2.0, lotD / 2 - 1.8, 1.25],
-    [lotW / 2 - 3.6, poolZ + 2.4, 0.92],
+  // Hyper-Realistic Botanical Palms + Lush Canopy Shade Trees + Organic Shrubs
+  const palmSpots: Array<[number, number, number, number]> = [
+    [-lotW / 2 + 2.4, lotD / 2 - 2.2, 1.05, 1.2],
+    [lotW / 2 - 2.2, lotD / 2 - 1.9, 1.18, 2.5],
+    [lotW / 2 - 3.8, poolZ + 2.5, 0.94, 3.8],
   ];
-  for (const [px, pz, sc] of palmSpots) {
-    const palm = createTropicalPalm(geos, extraMats, sc);
+  for (const [px, pz, sc, seed] of palmSpots) {
+    const palm = createTropicalPalm(geos, mats, extraMats, sc, seed);
     palm.position.set(px, 0.02, pz);
     siteGroup.add(palm);
     palmGroups.push(palm);
   }
 
-  // Modern Low Perimeter Stone & Timber Slat Garden Wall
+  const canopyTreeSpots: Array<[number, number, number, number]> = [
+    [-lotW / 2 + 2.4, -lotD / 2 + 2.4, 1.1, 1.4],
+    [lotW / 2 - 2.4, -lotD / 2 + 2.5, 1.02, 3.1],
+    [-lotW / 2 + 1.9, 0.8, 0.88, 4.7],
+    [lotW / 2 + 1.5, -3.2, 0.95, 2.2],
+  ];
+  for (const [tx, tz, sc, seed] of canopyTreeSpots) {
+    const tree = createCanopyShadeTree(geos, mats, sc, seed);
+    tree.position.set(tx, 0.02, tz);
+    siteGroup.add(tree);
+    palmGroups.push(tree);
+  }
+
+  // Modern Low Perimeter Stone Garden Wall
   const fenceBaseGeo = new THREE.BoxGeometry(lotW, 0.65, 0.22);
   const sideFenceGeo = new THREE.BoxGeometry(0.22, 0.65, lotD);
   geos.push(fenceBaseGeo, sideFenceGeo);
@@ -567,21 +892,22 @@ export function buildBimScene(
   eastFence.receiveShadow = true;
   siteGroup.add(northFence, westFence, eastFence);
 
-  const shrubSpots: Array<[number, number, number]> = [
-    [-data.widthM / 2 - 1.2, data.depthM / 2 + 0.9, 1.0],
-    [-data.widthM / 2 - 1.2, 1.5, 0.85],
-    [-data.widthM / 2 - 1.2, -2.5, 1.1],
-    [data.widthM / 2 + 1.2, -1.5, 0.95],
-    [poolX + poolW / 2 + 1.1, poolZ, 1.15],
+  const shrubSpots: Array<[number, number, number, number]> = [
+    [-data.widthM / 2 - 1.25, data.depthM / 2 + 0.9, 1.05, 1.1],
+    [-data.widthM / 2 - 1.25, 1.5, 0.9, 2.3],
+    [-data.widthM / 2 - 1.25, -2.5, 1.1, 3.6],
+    [data.widthM / 2 + 1.25, -1.5, 0.98, 4.9],
+    [poolX + poolW / 2 + 1.15, poolZ, 1.15, 6.2],
+    [poolX - poolW / 2 - 1.1, poolZ + 0.9, 0.92, 7.4],
   ];
-  for (const [sx, sz, sc] of shrubSpots) {
-    const shrub = createGardenShrub(geos, extraMats, sc);
+  for (const [sx, sz, sc, seed] of shrubSpots) {
+    const shrub = createGardenShrub(geos, mats, sc, seed);
     shrub.position.set(sx, 0.02, sz);
     siteGroup.add(shrub);
   }
 
-  // Warm Garden Bollard Lights along walkway
-  const bollardBodyGeo = new THREE.BoxGeometry(0.12, 0.52, 0.12);
+  // Warm Garden Bollard Lights
+  const bollardBodyGeo = new RoundedBoxGeometry(0.12, 0.52, 0.12, 2, 0.015);
   const bollardGlowGeo = new THREE.BoxGeometry(0.13, 0.1, 0.13);
   geos.push(bollardBodyGeo, bollardGlowGeo);
   for (let b = 0; b < 3; b++) {
@@ -595,7 +921,7 @@ export function buildBimScene(
   }
 
   // 2. Foundation Plinth & Room Slabs with Motifs
-  const plinthGeo = new THREE.BoxGeometry(data.widthM + 0.65, 0.22, data.depthM + 0.65);
+  const plinthGeo = new RoundedBoxGeometry(data.widthM + 0.65, 0.22, data.depthM + 0.65, 2, 0.02);
   geos.push(plinthGeo);
   const plinth = new THREE.Mesh(plinthGeo, mats.concrete);
   plinth.position.y = 0.11;
@@ -646,7 +972,7 @@ export function buildBimScene(
   const roofD = data.depthM + 2.8;
 
   const soffitGeo = new THREE.BoxGeometry(roofW - 0.14, 0.06, roofD - 0.14);
-  const fasciaGeo = new THREE.BoxGeometry(roofW, 0.24, roofD);
+  const fasciaGeo = new RoundedBoxGeometry(roofW, 0.24, roofD, 2, 0.02);
   const upperRoofGeo = new THREE.BoxGeometry(roofW - 0.28, 0.14, roofD - 0.28);
   geos.push(soffitGeo, fasciaGeo, upperRoofGeo);
 
@@ -666,7 +992,6 @@ export function buildBimScene(
   upperRoof.receiveShadow = true;
   roofGroup.add(soffit, fascia, upperRoof);
 
-  // Exposed timber rafters + warm recessed soffit downlights
   const rafterCount = 11;
   const rafterGeo = new THREE.BoxGeometry(0.09, 0.18, roofD - 0.22);
   const downlightGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.02, 12);
@@ -721,7 +1046,7 @@ export function buildBimScene(
     structGroup.add(bMesh);
   }
 
-  // 6. Clash-Free Engineered MEP Systems (Orthogonal Auto-Snap + Ceiling Hanger Rods + Wall Sleeves + Bak Kontrol)
+  // 6. Clash-Free Engineered MEP Systems (Orthogonal Auto-Snap + Ceiling Hangers + Wall Sleeves + Bak Kontrol)
   const ceilingAnchorY = data.floors * data.wallHeightM + 0.12;
   const hangerMat = mats.steel;
 
@@ -745,7 +1070,6 @@ export function buildBimScene(
             : mats.mepHvac;
     const radius = Math.max(0.022, (mep.diameterMm || 50) / 1600);
 
-    // Ensure horizontal runs with significant diagonal X & Z deltas snap orthogonally via 90-deg elbow!
     const orthoPoints: THREE.Vector3[] = [
       new THREE.Vector3(mep.points[0].x, mep.points[0].y, mep.points[0].z),
     ];
@@ -756,7 +1080,6 @@ export function buildBimScene(
       const dy = Math.abs(next.y - prev.y);
       const dz = Math.abs(next.z - prev.z);
       if (dx > 0.25 && dz > 0.25 && dy < 0.35) {
-        // Insert intermediate 90-degree corner so pipe never diagonally slashes across walls/rooms
         orthoPoints.push(new THREE.Vector3(next.x, prev.y, prev.z));
       }
       orthoPoints.push(next);
@@ -782,14 +1105,12 @@ export function buildBimScene(
       }
       mepGroup.add(mesh);
 
-      // 90-degree elbow / junction fitting
       const elbowGeo = new THREE.SphereGeometry(radius * 1.28, 10, 10);
       geos.push(elbowGeo);
       const elbow = new THREE.Mesh(elbowGeo, mepMat);
       elbow.position.copy(p1);
       mepGroup.add(elbow);
 
-      // Add ceiling hanger rods & steel clamps for elevated horizontal runs (no floating pipes!)
       const isHorizontal = Math.abs(p2.y - p1.y) < 0.25;
       const midY = (p1.y + p2.y) / 2;
       if (isHorizontal && midY > 2.0 && midY < ceilingAnchorY - 0.1) {
@@ -810,7 +1131,6 @@ export function buildBimScene(
         }
       }
 
-      // Add engineered wall penetration sleeve collar wherever horizontal pipe crosses a wall
       if (isHorizontal && midY > 0.2 && midY < data.wallHeightM) {
         const samples = Math.max(3, Math.ceil(segLen * 2));
         let lastCrossWallId = '';
@@ -832,7 +1152,6 @@ export function buildBimScene(
       }
     }
 
-    // End cap / underground inspection bak kontrol for drainage terminal
     const lastPt = orthoPoints[orthoPoints.length - 1];
     const endElbowGeo = new THREE.SphereGeometry(radius * 1.28, 10, 10);
     geos.push(endElbowGeo);

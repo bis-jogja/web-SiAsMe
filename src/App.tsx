@@ -35,6 +35,7 @@ import type {
   LightingPreset,
   ProjectAnnotation,
   RabItem,
+  RenderEngine,
   ScheduleTask,
   WorkspaceTab,
 } from './types/bim';
@@ -61,6 +62,7 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
+  const [collabInitialView, setCollabInitialView] = useState<'collab' | 'github_pages'>('collab');
 
   // Auth & Cloud State
   const [user, setUser] = useState<User | null>(null);
@@ -77,11 +79,17 @@ function MainApp() {
   const [scheduleTasks, setScheduleTasks] = useState<ScheduleTask[]>(DEFAULT_SCHEDULE_TASKS);
   const [annotations, setAnnotations] = useState<ProjectAnnotation[]>(DEFAULT_ANNOTATIONS);
 
-  // Instant Render Studio Modal (Snapshot & Walkthrough Video)
+  // Render Engine & Instant Render Studio Modal (Snapshot & Walkthrough Video)
+  const [renderEngine, setRenderEngine] = useState<RenderEngine>('vray');
+  const [renderModalEngine, setRenderModalEngine] = useState<RenderEngine>('vray');
   const [renderSnapshot, setRenderSnapshot] = useState<string | null>(null);
+  const [latestRenderSnapshot, setLatestRenderSnapshot] = useState<string | null>(null);
   const [renderVideoUrl, setRenderVideoUrl] = useState<string | null>(null);
 
   const activeMotif: FacadeMotif = project.facadeMotif || bimModel.facadeMotif || 'stone_teak';
+  const isStaticHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:');
 
   // Real-time WebSocket Collaboration State
   const [clientId] = useState(() => `usr_${Math.random().toString(36).slice(2, 9)}`);
@@ -171,11 +179,16 @@ function MainApp() {
 
   // WebSocket Real-time Collaboration Connection
   useEffect(() => {
+    if (isStaticHost) {
+      setRoomConnected(false);
+      return;
+    }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | undefined;
     let disposed = false;
+    let failCount = 0;
 
     const connect = () => {
       if (disposed) return;
@@ -183,6 +196,7 @@ function MainApp() {
       wsRef.current = socket;
 
       socket.onopen = () => {
+        failCount = 0;
         setRoomConnected(true);
         const color = PEER_COLORS[clientId.charCodeAt(4) % PEER_COLORS.length];
         socket?.send(
@@ -280,7 +294,8 @@ function MainApp() {
 
       socket.onclose = () => {
         setRoomConnected(false);
-        if (!disposed) {
+        failCount += 1;
+        if (!disposed && failCount < 2) {
           reconnectTimer = window.setTimeout(connect, 2500);
         }
       };
@@ -292,7 +307,7 @@ function MainApp() {
       clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [project.id, clientId]);
+  }, [project.id, clientId, isStaticHost]);
 
   const sendWs = (payload: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -362,10 +377,16 @@ function MainApp() {
     sendWs({ type: 'bim:patch', bimModel: nextBim, lightingPreset: nextLight });
   };
 
-  const handleOpenInstantSnapshot = (dataUrl: string) => {
+  const handleOpenInstantSnapshot = (dataUrl: string, eng?: RenderEngine) => {
     if (renderVideoUrl) {
       URL.revokeObjectURL(renderVideoUrl);
       setRenderVideoUrl(null);
+    }
+    setLatestRenderSnapshot(dataUrl);
+    if (eng) {
+      setRenderModalEngine(eng);
+    } else {
+      setRenderModalEngine(renderEngine);
     }
     setRenderSnapshot(dataUrl);
   };
@@ -504,7 +525,10 @@ function MainApp() {
           {/* Zone 3: Single Primary Action + Mobile Menu Trigger */}
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => setCollabOpen(true)}
+              onClick={() => {
+                setCollabInitialView('collab');
+                setCollabOpen(true);
+              }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <Cloud className="w-3.5 h-3.5" />
@@ -573,7 +597,10 @@ function MainApp() {
               </span>
             </div>
             <button
-              onClick={() => setCollabOpen(true)}
+              onClick={() => {
+                setCollabInitialView('collab');
+                setCollabOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 text-slate-600 hover:text-blue-700 font-medium"
             >
               <Users className="w-3.5 h-3.5" />
@@ -595,6 +622,8 @@ function MainApp() {
               onChangeLighting={handleLightingChange}
               facadeMotif={activeMotif}
               onChangeFacadeMotif={handleFacadeMotifChange}
+              renderEngine={renderEngine}
+              onChangeRenderEngine={setRenderEngine}
               annotations={annotations}
               peers={peers}
               onInstantRender={handleOpenInstantSnapshot}
@@ -653,9 +682,20 @@ function MainApp() {
 
       {/* Clean Quiet Footer */}
       <footer className="bg-white border-t border-slate-200 mt-auto">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
           <span>Arsiteka BIM — Sipil, Arsitektur & MEP Terpadu</span>
-          <span>Standar Referensi SNI · PUIL · ASHRAE · Fitur AI Desain Gratis</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <span>Standar Referensi SNI · PUIL · ASHRAE · Fitur AI Desain Gratis</span>
+            <button
+              onClick={() => {
+                setCollabInitialView('github_pages');
+                setCollabOpen(true);
+              }}
+              className="font-medium text-blue-700 hover:text-blue-800 hover:underline"
+            >
+              Publikasi GitHub Pages
+            </button>
+          </div>
         </div>
       </footer>
 
@@ -665,6 +705,7 @@ function MainApp() {
           snapshotUrl={renderSnapshot}
           videoUrl={renderVideoUrl}
           lightingPreset={project.lightingPreset}
+          initialEngine={renderModalEngine}
           style={project.materialStyle}
           projectTitle={project.title}
           onClose={handleCloseRenderModal}
@@ -673,6 +714,7 @@ function MainApp() {
 
       <CollabModal
         open={collabOpen}
+        initialView={collabInitialView}
         onClose={() => setCollabOpen(false)}
         user={user}
         onGoogleLogin={handleGoogleLogin}
@@ -682,6 +724,10 @@ function MainApp() {
         onSaveToCloud={handleSaveToCloud}
         cloudProjects={cloudProjects}
         activeProject={project}
+        bimModel={bimModel}
+        rabItems={rabItems}
+        scheduleTasks={scheduleTasks}
+        latestRenderSnapshot={latestRenderSnapshot}
         onSelectProject={(cp) => {
           setProject(cp);
           setCloudSubscribedId(cp.id);
@@ -690,6 +736,7 @@ function MainApp() {
         onJoinRoom={handleJoinRoom}
         peers={peers}
         roomConnected={roomConnected}
+        isStaticHost={isStaticHost}
         displayName={displayName}
         discipline={discipline}
         onChangeIdentity={(name, disc) => {

@@ -2,6 +2,7 @@ export type Discipline = 'Arsitek' | 'Sipil' | 'MEP' | 'Kontraktor' | 'Owner';
 export type WorkCategory = 'Persiapan' | 'Struktur' | 'Arsitektur' | 'MEP';
 export type LightingPreset = 'golden_hour' | 'daylight_studio' | 'evening_warm' | 'overcast_soft';
 export type FacadeMotif = 'stone_teak' | 'board_concrete' | 'brick_terracotta' | 'travertine_minimal';
+export type RenderEngine = 'lumion' | 'vray' | 'archviz';
 export type WorkspaceTab = 'studio' | 'rab' | 'schedule' | 'consultant' | 'shopdrawing';
 
 export interface BimRoom {

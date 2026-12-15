@@ -21,6 +21,7 @@ import type {
   FacadeMotif,
   LightingPreset,
   RabItem,
+  RenderEngine,
   ScheduleTask,
   WorkspaceTab,
 } from '../types/bim';
@@ -257,8 +258,8 @@ export const FloorplanAndDesignPanel: React.FC<
           },
         }),
       });
+      if (!res.ok) throw new Error('API desain tidak tersedia di mode statis.');
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menerapkan gaya desain AI.');
 
       const validLighting: LightingPreset =
         data.lightingPreset === 'golden_hour' ||
@@ -297,8 +298,24 @@ export const FloorplanAndDesignPanel: React.FC<
         designNotes: data.designNotes,
         materialSpecs: data.materialSpecs || [],
       });
-    } catch (err) {
-      setGenError(err instanceof Error ? err.message : 'Gagal memproses desain AI.');
+    } catch {
+      // Static GitHub Pages fallback so design customization still applies instantaneously
+      const fallbackStyle = customPrompt || `Konsep ${facadeMotif.replace('_', ' ')}`;
+      onApplyDesign({
+        facadeMotif,
+        primaryFloorFinish: preferredFloor,
+        lightingPreset,
+        styleName: fallbackStyle,
+      });
+      setDesignResult({
+        styleName: fallbackStyle,
+        designNotes: 'Kombinasi material PBR (fasad, lantai, pencahayaan) telah diterapkan langsung ke model 3D.',
+        materialSpecs: [
+          `Fasad: ${MOTIF_OPTIONS.find((m) => m.id === facadeMotif)?.label || facadeMotif}`,
+          `Lantai Utama: ${FLOOR_OPTIONS.find((f) => f.id === preferredFloor)?.label || preferredFloor}`,
+          `Atmosfer Cahaya: ${LIGHTING_OPTIONS.find((l) => l.id === lightingPreset)?.label || lightingPreset}`,
+        ],
+      });
     } finally {
       setDesignLoading(false);
     }
@@ -649,23 +666,36 @@ interface InstantRenderModalProps {
   snapshotUrl?: string | null;
   videoUrl?: string | null;
   lightingPreset: LightingPreset;
+  initialEngine?: RenderEngine;
   style: string;
   projectTitle: string;
   onClose: () => void;
 }
 
+const ENGINE_PRESETS: Record<
+  RenderEngine,
+  { label: string; contrast: number; brightness: number; saturate: number; warmth: number; vignette: number }
+> = {
+  vray: { label: 'V-Ray PBR', contrast: 1.12, brightness: 1.02, saturate: 1.06, warmth: 0.04, vignette: 0.22 },
+  lumion: { label: 'Lumion Live', contrast: 1.07, brightness: 1.05, saturate: 1.15, warmth: 0.07, vignette: 0.14 },
+  archviz: { label: 'ArchViz GI', contrast: 1.05, brightness: 1.06, saturate: 1.02, warmth: 0.02, vignette: 0.1 },
+};
+
 export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
   snapshotUrl,
   videoUrl,
   lightingPreset,
+  initialEngine = 'vray',
   style,
   projectTitle,
   onClose,
 }) => {
-  const [contrast, setContrast] = useState(1.06);
-  const [brightness, setBrightness] = useState(1.03);
-  const [saturate, setSaturate] = useState(1.08);
-  const [warmth, setWarmth] = useState(0.05);
+  const [engine, setEngine] = useState<RenderEngine>(initialEngine);
+  const [contrast, setContrast] = useState(ENGINE_PRESETS[initialEngine].contrast);
+  const [brightness, setBrightness] = useState(ENGINE_PRESETS[initialEngine].brightness);
+  const [saturate, setSaturate] = useState(ENGINE_PRESETS[initialEngine].saturate);
+  const [warmth, setWarmth] = useState(ENGINE_PRESETS[initialEngine].warmth);
+  const [vignette, setVignette] = useState(ENGINE_PRESETS[initialEngine].vignette);
   const [aiInfo, setAiInfo] = useState<{
     renderTitle: string;
     estimatedLux: string;
@@ -675,6 +705,16 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
   const [enhancing, setEnhancing] = useState(false);
 
   const isVideo = Boolean(videoUrl);
+
+  const applyEnginePreset = (next: RenderEngine) => {
+    setEngine(next);
+    const p = ENGINE_PRESETS[next];
+    setContrast(p.contrast);
+    setBrightness(p.brightness);
+    setSaturate(p.saturate);
+    setWarmth(p.warmth);
+    setVignette(p.vignette);
+  };
 
   const handleAiEnhance = async () => {
     if (!snapshotUrl) return;
@@ -690,21 +730,28 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
           projectTitle,
         }),
       });
+      if (!res.ok) throw new Error('offline');
       const data = await res.json();
-      if (res.ok) {
-        setAiInfo({
-          renderTitle: data.renderTitle,
-          estimatedLux: data.estimatedLux,
-          atmosphereNote: data.atmosphereNote,
-          materialHighlight: data.materialHighlight,
-        });
-        if (data.grading) {
-          setContrast(Number(data.grading.contrast) || 1.08);
-          setBrightness(Number(data.grading.brightness) || 1.04);
-          setSaturate(Number(data.grading.saturate) || 1.1);
-          setWarmth(Number(data.grading.warmthSepia) || 0.06);
-        }
+      setAiInfo({
+        renderTitle: data.renderTitle,
+        estimatedLux: data.estimatedLux,
+        atmosphereNote: data.atmosphereNote,
+        materialHighlight: data.materialHighlight,
+      });
+      if (data.grading) {
+        setContrast(Number(data.grading.contrast) || 1.1);
+        setBrightness(Number(data.grading.brightness) || 1.04);
+        setSaturate(Number(data.grading.saturate) || 1.08);
+        setWarmth(Number(data.grading.warmthSepia) || 0.05);
       }
+    } catch {
+      applyEnginePreset(engine);
+      setAiInfo({
+        renderTitle: `${ENGINE_PRESETS[engine].label} Studio — ${projectTitle}`,
+        estimatedLux: lightingPreset === 'evening_warm' ? '420 Lux (Warm Architectural)' : '18.500 Lux (Natural Skylight)',
+        atmosphereNote: `Kalibrasi warna ${ENGINE_PRESETS[engine].label} dengan ambient occlusion dan sky reflection aktif.`,
+        materialHighlight: 'Specular marmer Calacatta, serat kayu jati, dan dedaunan alfa berlapis tampil seimbang.',
+      });
     } finally {
       setEnhancing(false);
     }
@@ -727,10 +774,21 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
       const ctx = canvas.getContext('2d')!;
       ctx.filter = `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`;
       ctx.drawImage(img, 0, 0);
-      const out = canvas.toDataURL('image/jpeg', 0.95);
+      ctx.filter = 'none';
+      if (vignette > 0) {
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        const outerR = Math.hypot(cx, cy);
+        const vig = ctx.createRadialGradient(cx, cy, outerR * 0.45, cx, cy, outerR);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, `rgba(10,12,18,${vignette})`);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      const out = canvas.toDataURL('image/jpeg', 0.96);
       const a = document.createElement('a');
       a.href = out;
-      a.download = `Render_${projectTitle.replace(/\s+/g, '_')}.jpg`;
+      a.download = `Render_${engine.toUpperCase()}_${projectTitle.replace(/\s+/g, '_')}.jpg`;
       a.click();
     };
     img.src = snapshotUrl;
@@ -745,7 +803,7 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               {isVideo
                 ? `Studio Video Render Realistis — ${projectTitle}`
-                : aiInfo?.renderTitle || `Studio Render Instan — ${projectTitle}`}
+                : aiInfo?.renderTitle || `Studio Render ${ENGINE_PRESETS[engine].label} — ${projectTitle}`}
             </h3>
           </div>
           <button
@@ -758,32 +816,56 @@ export const InstantRenderModal: React.FC<InstantRenderModalProps> = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12">
-          <div className="lg:col-span-8 bg-slate-900 flex items-center justify-center p-3">
-            {videoUrl ? (
-              <video
-                src={videoUrl}
-                controls
-                autoPlay
-                loop
-                className="w-full max-h-[460px] rounded-lg bg-black"
-                style={{
-                  filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
-                }}
-              />
-            ) : snapshotUrl ? (
-              <img
-                src={snapshotUrl}
-                alt="Hasil Render 3D Instan"
-                className="w-full max-h-[460px] object-contain rounded-lg"
-                style={{
-                  filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
-                }}
-              />
-            ) : null}
+          <div className="lg:col-span-8 bg-slate-900 flex items-center justify-center p-3 relative overflow-hidden">
+            <div className="relative inline-block max-w-full">
+              {videoUrl ? (
+                <video
+                  src={videoUrl}
+                  controls
+                  autoPlay
+                  loop
+                  className="w-full max-h-[460px] rounded-lg bg-black"
+                  style={{
+                    filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
+                  }}
+                />
+              ) : snapshotUrl ? (
+                <img
+                  src={snapshotUrl}
+                  alt="Hasil Render 3D Instan"
+                  className="w-full max-h-[460px] object-contain rounded-lg"
+                  style={{
+                    filter: `contrast(${contrast}) brightness(${brightness}) saturate(${saturate}) sepia(${warmth})`,
+                  }}
+                />
+              ) : null}
+              {!isVideo && vignette > 0 && (
+                <div
+                  className="pointer-events-none absolute inset-0 rounded-lg"
+                  style={{
+                    background: `radial-gradient(circle, transparent 48%, rgba(10,12,18,${vignette}) 100%)`,
+                  }}
+                />
+              )}
+            </div>
           </div>
 
           <div className="lg:col-span-4 p-5 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-l border-slate-200">
             <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                {(['vray', 'lumion', 'archviz'] as RenderEngine[]).map((eng) => (
+                  <button
+                    key={eng}
+                    onClick={() => applyEnginePreset(eng)}
+                    className={`py-1.5 text-[11px] font-medium rounded-md transition-colors ${
+                      engine === eng ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ENGINE_PRESETS[eng].label}
+                  </button>
+                ))}
+              </div>
+
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
                   <Sliders className="w-3.5 h-3.5 text-blue-700" />
