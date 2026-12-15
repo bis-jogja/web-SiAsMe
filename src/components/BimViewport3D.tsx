@@ -2,19 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   Camera,
   Eye,
   EyeOff,
   Glasses,
   Layers,
-  Maximize2,
-  Minimize2,
-  Move,
-  RotateCcw,
+  Sparkles,
   Sun,
   ChevronDown,
   ChevronUp,
+  Palette,
 } from 'lucide-react';
 import type {
   BimModelData,
@@ -22,7 +25,11 @@ import type {
   LightingPreset,
   ProjectAnnotation,
 } from '../types/bim';
-import { createProceduralMaterials } from '../three/proceduralMaterials';
+import {
+  createProceduralMaterials,
+  type FacadeMotif,
+  type ProceduralMaterialSet,
+} from '../three/proceduralMaterials';
 import { buildBimScene, type BimSceneGroups } from '../three/bimBuilder';
 
 interface BimViewport3DProps {
@@ -38,51 +45,91 @@ interface BimViewport3DProps {
 
 const LIGHTING_CONFIGS: Record<
   LightingPreset,
-  { bg: number; fog: number; sunColor: number; sunInt: number; sunPos: [number, number, number]; hemiSky: number; hemiGround: number; hemiInt: number; exposure: number }
+  {
+    bg: number;
+    fog: number;
+    sunColor: number;
+    sunInt: number;
+    elevation: number;
+    azimuth: number;
+    turbidity: number;
+    rayleigh: number;
+    mieCoeff: number;
+    mieDirG: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiInt: number;
+    envInt: number;
+    exposure: number;
+  }
 > = {
   golden_hour: {
     bg: 0xe8d9c8,
-    fog: 0xe8d9c8,
-    sunColor: 0xffd2a0,
-    sunInt: 2.35,
-    sunPos: [24, 14, 18],
+    fog: 0xe6d3be,
+    sunColor: 0xffcf96,
+    sunInt: 2.55,
+    elevation: 11,
+    azimuth: 132,
+    turbidity: 7.2,
+    rayleigh: 2.1,
+    mieCoeff: 0.0055,
+    mieDirG: 0.84,
     hemiSky: 0xffe4c4,
-    hemiGround: 0x6b6054,
-    hemiInt: 0.72,
-    exposure: 1.08,
+    hemiGround: 0x6b5f52,
+    hemiInt: 0.78,
+    envInt: 0.88,
+    exposure: 1.04,
   },
   daylight_studio: {
     bg: 0xdce7f2,
-    fog: 0xdce7f2,
+    fog: 0xd9e6f4,
     sunColor: 0xfff8ef,
-    sunInt: 2.2,
-    sunPos: [18, 28, 16],
+    sunInt: 2.4,
+    elevation: 46,
+    azimuth: 145,
+    turbidity: 2.4,
+    rayleigh: 1.15,
+    mieCoeff: 0.003,
+    mieDirG: 0.78,
     hemiSky: 0xdbeafe,
     hemiGround: 0x73787d,
-    hemiInt: 0.85,
-    exposure: 1.05,
+    hemiInt: 0.88,
+    envInt: 1.0,
+    exposure: 0.98,
   },
   evening_warm: {
-    bg: 0x182132,
-    fog: 0x182132,
-    sunColor: 0x7da2d4,
-    sunInt: 0.85,
-    sunPos: [-16, 18, -14],
+    bg: 0x162033,
+    fog: 0x172133,
+    sunColor: 0x82a8dc,
+    sunInt: 0.72,
+    elevation: -1.2,
+    azimuth: 122,
+    turbidity: 10.0,
+    rayleigh: 3.1,
+    mieCoeff: 0.008,
+    mieDirG: 0.82,
     hemiSky: 0x3b4d70,
-    hemiGround: 0x1f242c,
+    hemiGround: 0x1d222b,
     hemiInt: 0.55,
-    exposure: 1.15,
+    envInt: 0.42,
+    exposure: 1.12,
   },
   overcast_soft: {
-    bg: 0xe2e6ea,
-    fog: 0xe2e6ea,
+    bg: 0xdce2e8,
+    fog: 0xdde3e8,
     sunColor: 0xf4f6f8,
-    sunInt: 1.45,
-    sunPos: [10, 26, 12],
+    sunInt: 1.5,
+    elevation: 28,
+    azimuth: 112,
+    turbidity: 14.0,
+    rayleigh: 0.55,
+    mieCoeff: 0.014,
+    mieDirG: 0.65,
     hemiSky: 0xf1f5f9,
     hemiGround: 0x7c8288,
-    hemiInt: 1.05,
-    exposure: 1.0,
+    hemiInt: 1.08,
+    envInt: 0.92,
+    exposure: 0.96,
   },
 };
 
@@ -99,12 +146,14 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  // Layer & Exploration State
+  // Layer, Motif & Exploration State
   const [showArch, setShowArch] = useState(true);
   const [showRoof, setShowRoof] = useState(true);
   const [showFurniture, setShowFurniture] = useState(true);
   const [showStruct, setShowStruct] = useState(true);
   const [showMep, setShowMep] = useState(true);
+  const [facadeMotif, setFacadeMotif] = useState<FacadeMotif>('stone_teak');
+  const [bloomEnabled, setBloomEnabled] = useState(true);
   const [exploded, setExploded] = useState(0); // 0 to 1
   const [vrMode, setVrMode] = useState(false);
   const [stereoVr, setStereoVr] = useState(false);
@@ -119,6 +168,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     showFurniture,
     showStruct,
     showMep,
+    bloomEnabled,
     exploded,
     vrMode,
     stereoVr,
@@ -130,6 +180,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     showFurniture,
     showStruct,
     showMep,
+    bloomEnabled,
     exploded,
     vrMode,
     stereoVr,
@@ -138,10 +189,15 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
   const sceneRefs = useRef<{
     renderer?: THREE.WebGLRenderer;
+    composer?: EffectComposer;
+    bloomPass?: UnrealBloomPass;
+    isSoftwareGl?: boolean;
     scene?: THREE.Scene;
+    sky?: Sky;
     camera?: THREE.PerspectiveCamera;
     controls?: OrbitControls;
     bimGroups?: BimSceneGroups;
+    mats?: ProceduralMaterialSet;
     sunLight?: THREE.DirectionalLight;
     hemiLight?: THREE.HemisphereLight;
     interiorLights: THREE.PointLight[];
@@ -199,7 +255,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.04;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -214,63 +270,95 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     const scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.88;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 220);
-    camera.position.set(17, 12.5, 19);
+    // Lumion-style Physical Sky Dome
+    const sky = new Sky();
+    sky.scale.setScalar(4500);
+    scene.add(sky);
+
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 240);
+    camera.position.set(15.5, 9.8, 17.5);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI / 2 - 0.03;
-    controls.minDistance = 2.5;
-    controls.maxDistance = 65;
-    controls.target.set(0, 1.4, 0);
+    controls.maxPolarAngle = Math.PI / 2 - 0.025;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 68;
+    controls.target.set(0, 1.4, 0.5);
 
-    // 3-Point Architectural Lighting
-    const sunLight = new THREE.DirectionalLight(0xffd2a0, 2.3);
-    sunLight.position.set(24, 14, 18);
+    // 3-Point Architectural Lighting with Crisp Soft Shadows
+    const sunLight = new THREE.DirectionalLight(0xffcf96, 2.55);
+    sunLight.position.set(22, 12, 18);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
     sunLight.shadow.camera.near = 1;
-    sunLight.shadow.camera.far = 75;
-    const d = 18;
+    sunLight.shadow.camera.far = 80;
+    const d = 20;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.02;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.022;
     scene.add(sunLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xffe4c4, 0x6b6054, 0.72);
+    const hemiLight = new THREE.HemisphereLight(0xffe4c4, 0x6b5f52, 0.78);
     scene.add(hemiLight);
 
-    const rimLight = new THREE.DirectionalLight(0xc7dfff, 0.45);
-    rimLight.position.set(-18, 12, -16);
+    const rimLight = new THREE.DirectionalLight(0xc7dfff, 0.48);
+    rimLight.position.set(-18, 13, -16);
     scene.add(rimLight);
 
     const peerGroup = new THREE.Group();
     scene.add(peerGroup);
 
-    // Warm interior architectural downlights
+    // Warm interior architectural downlights & garden accents
     const interiorPositions: Array<[number, number, number]> = [
-      [6.0, 3.1, -2.5],
-      [2.2, 3.1, -2.5],
-      [-5.4, 3.1, 2.6],
-      [-5.4, 3.1, -3.5],
+      [5.8, 3.0, -2.5],
+      [2.2, 3.0, -2.5],
+      [-5.4, 3.0, 2.6],
+      [-5.4, 3.0, -3.5],
+      [0.0, 1.4, 6.2],
     ];
     const interiorLights: THREE.PointLight[] = [];
     for (const [lx, ly, lz] of interiorPositions) {
-      const pl = new THREE.PointLight(0xffddb0, 0.9, 9.5, 1.8);
+      const pl = new THREE.PointLight(0xffdcb0, 1.2, 10.5, 1.7);
       pl.position.set(lx, ly, lz);
       scene.add(pl);
       interiorLights.push(pl);
     }
 
+    // GPU HDR Post-Processing (EffectComposer + UnrealBloomPass + OutputPass)
+    let composer: EffectComposer | undefined;
+    let bloomPass: UnrealBloomPass | undefined;
+    let composerRt: THREE.WebGLRenderTarget | undefined;
+    if (!isSoftwareGl) {
+      const pr = renderer.getPixelRatio();
+      composerRt = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * pr)),
+        Math.max(1, Math.floor(height * pr)),
+        {
+          type: THREE.HalfFloatType,
+          samples: 4,
+        }
+      );
+      composer = new EffectComposer(renderer, composerRt);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.36, 0.88);
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
+
     sceneRefs.current.renderer = renderer;
+    sceneRefs.current.composer = composer;
+    sceneRefs.current.bloomPass = bloomPass;
+    sceneRefs.current.isSoftwareGl = isSoftwareGl;
     sceneRefs.current.scene = scene;
+    sceneRefs.current.sky = sky;
     sceneRefs.current.camera = camera;
     sceneRefs.current.controls = controls;
     sceneRefs.current.sunLight = sunLight;
@@ -310,8 +398,14 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       const dt = Math.min(clock.getDelta(), 0.1);
       const st = stateRef.current;
       const groups = sceneRefs.current.bimGroups;
+      const mats = sceneRefs.current.mats;
 
       let needsMoreFrames = false;
+
+      if (mats) {
+        mats.waterNormal.offset.x = (mats.waterNormal.offset.x + dt * 0.022) % 1;
+        mats.waterNormal.offset.y = (mats.waterNormal.offset.y + dt * 0.014) % 1;
+      }
 
       if (groups) {
         groups.archGroup.visible = st.showArch;
@@ -377,7 +471,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
         controls.update();
       }
 
-      // Render standard or Stereoscopic Split-Screen VR
+      // Render standard, GPU Bloom Post-Processing, or Stereoscopic Split-Screen VR
       const w = renderer.domElement.clientWidth || width;
       const h = renderer.domElement.clientHeight || height;
       if (st.vrMode && st.stereoVr) {
@@ -411,7 +505,11 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           camera.updateProjectionMatrix();
         }
         renderer.setViewport(0, 0, w, h);
-        renderer.render(scene, camera);
+        if (composer && !isSoftwareGl && st.bloomEnabled) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
       }
 
       return needsMoreFrames;
@@ -555,6 +653,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
+      composer?.setSize(nw, nh);
+      bloomPass?.setSize(nw, nh);
       requestRender();
     });
     resizeObserver.observe(container);
@@ -577,6 +677,8 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       controls.dispose();
+      composer?.dispose();
+      composerRt?.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -589,7 +691,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     };
   }, []);
 
-  // Rebuild 3D BIM Geometry when bimModel or annotations change
+  // Rebuild 3D BIM Geometry when bimModel, annotations, or facadeMotif change
   useEffect(() => {
     const { renderer, scene, requestRender } = sceneRefs.current;
     if (!renderer || !scene) return;
@@ -600,12 +702,13 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       sceneRefs.current.bimGroups.disposeGeometries();
     }
 
-    const isSoftwareGl = renderer.shadowMap.enabled === false;
+    const isSoftwareGl = Boolean(sceneRefs.current.isSoftwareGl);
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const mats = createProceduralMaterials(isSoftwareGl, maxAniso, bimModel.palette);
+    const mats = createProceduralMaterials(isSoftwareGl, maxAniso, bimModel.palette, facadeMotif);
     const bimGroups = buildBimScene(bimModel, mats, annotations);
     scene.add(bimGroups.root);
     sceneRefs.current.bimGroups = bimGroups;
+    sceneRefs.current.mats = mats;
 
     requestRender?.();
 
@@ -613,26 +716,54 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       scene.remove(bimGroups.root);
       bimGroups.disposeGeometries();
       mats.dispose();
+      if (sceneRefs.current.mats === mats) {
+        sceneRefs.current.mats = undefined;
+      }
     };
-  }, [bimModel, annotations]);
+  }, [bimModel, annotations, facadeMotif]);
 
-  // Update Lighting & Atmosphere Preset
+  // Update Lumion Atmospheric Sky & Lighting Preset
   useEffect(() => {
-    const { scene, renderer, sunLight, hemiLight, interiorLights, requestRender } = sceneRefs.current;
+    const { scene, sky, renderer, sunLight, hemiLight, interiorLights, bloomPass, requestRender } =
+      sceneRefs.current;
     if (!scene || !renderer || !sunLight || !hemiLight) return;
 
     const cfg = LIGHTING_CONFIGS[lightingPreset] || LIGHTING_CONFIGS.golden_hour;
     scene.background = new THREE.Color(cfg.bg);
-    scene.fog = new THREE.FogExp2(cfg.fog, 0.012);
+    scene.fog = new THREE.FogExp2(cfg.fog, 0.0072);
+    scene.environmentIntensity = cfg.envInt;
+
+    const phi = THREE.MathUtils.degToRad(90 - cfg.elevation);
+    const theta = THREE.MathUtils.degToRad(cfg.azimuth);
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+
+    if (sky) {
+      const skyUniforms = sky.material.uniforms;
+      skyUniforms['turbidity'].value = cfg.turbidity;
+      skyUniforms['rayleigh'].value = cfg.rayleigh;
+      skyUniforms['mieCoefficient'].value = cfg.mieCoeff;
+      skyUniforms['mieDirectionalG'].value = cfg.mieDirG;
+      skyUniforms['sunPosition'].value.copy(sunDir);
+    }
+
     sunLight.color.setHex(cfg.sunColor);
     sunLight.intensity = cfg.sunInt;
-    sunLight.position.set(...cfg.sunPos);
+    sunLight.position.copy(sunDir).multiplyScalar(30);
+    if (sunLight.position.y < 3) {
+      sunLight.position.y = 6; // Keep soft grazing shadows valid even at twilight
+    }
+
     hemiLight.color.setHex(cfg.hemiSky);
     hemiLight.groundColor.setHex(cfg.hemiGround);
     hemiLight.intensity = cfg.hemiInt;
     renderer.toneMappingExposure = cfg.exposure;
 
-    const lampInt = lightingPreset === 'evening_warm' ? 3.2 : lightingPreset === 'golden_hour' ? 1.4 : 0.7;
+    if (bloomPass) {
+      bloomPass.strength = lightingPreset === 'evening_warm' ? 0.34 : lightingPreset === 'golden_hour' ? 0.25 : 0.16;
+      bloomPass.threshold = lightingPreset === 'evening_warm' ? 0.8 : 0.88;
+    }
+
+    const lampInt = lightingPreset === 'evening_warm' ? 3.8 : lightingPreset === 'golden_hour' ? 1.65 : 0.75;
     interiorLights.forEach((pl) => {
       pl.intensity = lampInt;
     });
@@ -690,26 +821,30 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
   useEffect(() => {
     sceneRefs.current.requestRender?.();
-  }, [showArch, showRoof, showFurniture, showStruct, showMep, exploded, stereoVr]);
+  }, [showArch, showRoof, showFurniture, showStruct, showMep, bloomEnabled, exploded, stereoVr]);
 
   const handleCaptureRender = () => {
-    const { renderer, scene, camera } = sceneRefs.current;
+    const { renderer, composer, isSoftwareGl, scene, camera } = sceneRefs.current;
     if (!renderer || !scene || !camera) return;
-    renderer.render(scene, camera);
+    if (composer && !isSoftwareGl && bloomEnabled && !(vrMode && stereoVr)) {
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
     const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.94);
     onInstantRender(dataUrl);
   };
 
-  const handleCameraPreset = (preset: 'iso' | 'front' | 'top' | 'interior') => {
+  const handleCameraPreset = (preset: 'iso' | 'pool' | 'top' | 'interior') => {
     setVrMode(false);
     const t = sceneRefs.current.teleportTo;
     if (!t) return;
-    if (preset === 'iso') t(17, 12.5, 19, 0, 0.5);
-    else if (preset === 'front') t(0, 5.2, 22, 0, 0);
+    if (preset === 'iso') t(15.5, 9.8, 17.5, 0, 0.5);
+    else if (preset === 'pool') t(12.2, 4.4, 13.8, 0, 1.2);
     else if (preset === 'top') t(0, 26, 0.1, 0, 0);
     else {
       const living = bimModel.rooms.find((r) => r.type === 'living') || bimModel.rooms[0];
-      if (living) t(living.x - 1.5, 2.1, living.z + 2.2, living.x, living.z - 1.5);
+      if (living) t(living.x - 1.5, 2.0, living.z + 2.4, living.x, living.z - 1.8);
     }
   };
 
@@ -755,7 +890,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
       <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="pointer-events-auto bg-slate-900/90 border border-white/15 rounded-lg px-3 py-1.5 text-white flex items-center gap-3">
           <span className="text-xs font-semibold whitespace-nowrap">
-            {vrMode ? 'Mode VR Eksplorasi Ruangan' : 'Viewport BIM 3D Realistis'}
+            {vrMode ? 'Mode VR Eksplorasi Ruangan' : 'Viewport BIM 3D Fotorealistis'}
           </span>
           <span className="text-slate-400 text-xs">·</span>
           <span className="text-xs font-mono text-slate-300 tabular-nums whitespace-nowrap">
@@ -889,7 +1024,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
 
       {/* Collapsible Bottom Control Dock (Zero Viewport Center Occlusion) */}
       <div
-        className={`absolute left-1/2 -translate-x-1/2 bottom-3 w-[min(920px,96%)] transition-transform duration-200 ${
+        className={`absolute left-1/2 -translate-x-1/2 bottom-3 w-[min(1020px,96%)] transition-transform duration-200 ${
           dockCollapsed ? 'translate-y-[calc(100%-34px)]' : 'translate-y-0'
         }`}
       >
@@ -903,12 +1038,12 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           </button>
         </div>
 
-        <div className="bg-slate-900/95 border border-white/15 rounded-xl p-2.5 text-white flex flex-wrap items-center justify-between gap-2.5">
+        <div className="bg-slate-900/95 border border-white/15 rounded-xl p-2.5 text-white flex flex-wrap items-center justify-between gap-2">
           {/* Discipline Layer Toggles */}
           <div className="flex flex-wrap items-center gap-1">
             <button
               onClick={() => setShowArch((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
                 showArch ? 'bg-teal-700 text-white' : 'bg-slate-800 text-slate-400'
               }`}
             >
@@ -917,7 +1052,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             </button>
             <button
               onClick={() => setShowStruct((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
                 showStruct ? 'bg-slate-600 text-white' : 'bg-slate-800 text-slate-400'
               }`}
             >
@@ -926,7 +1061,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             </button>
             <button
               onClick={() => setShowMep((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
                 showMep ? 'bg-amber-700 text-white' : 'bg-slate-800 text-slate-400'
               }`}
             >
@@ -935,7 +1070,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             </button>
             <button
               onClick={() => setShowRoof((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 showRoof ? 'bg-slate-700 text-white' : 'bg-slate-800 text-slate-400'
               }`}
             >
@@ -943,7 +1078,7 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
             </button>
             <button
               onClick={() => setShowFurniture((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 showFurniture ? 'bg-slate-700 text-white' : 'bg-slate-800 text-slate-400'
               }`}
             >
@@ -952,10 +1087,10 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
           </div>
 
           {/* Exploded BIM Layer Slider */}
-          <div className="flex items-center gap-2 px-2">
+          <div className="flex items-center gap-1.5 px-1">
             <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <label htmlFor="exploded-slider" className="text-[11px] text-slate-300 whitespace-nowrap">
-              Urai Lapisan
+              Urai
             </label>
             <input
               id="exploded-slider"
@@ -965,19 +1100,34 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
               step={0.05}
               value={exploded}
               onChange={(e) => setExploded(Number(e.target.value))}
-              className="w-20 accent-blue-500 cursor-pointer"
+              className="w-16 accent-blue-500 cursor-pointer"
             />
           </div>
 
-          {/* Lighting & Camera Presets */}
+          {/* Surface Motif, Lighting, Bloom & Camera Presets */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
+              <Palette className="w-3.5 h-3.5 text-teal-400 ml-1.5" />
+              <select
+                value={facadeMotif}
+                onChange={(e) => setFacadeMotif(e.target.value as FacadeMotif)}
+                aria-label="Motif Fasad"
+                className="bg-transparent text-[11px] text-slate-200 px-1 py-1 focus:outline-none cursor-pointer"
+              >
+                <option value="stone_teak" className="bg-slate-900">Batu Andesit & Jati</option>
+                <option value="board_concrete" className="bg-slate-900">Beton Ekspos Serat</option>
+                <option value="brick_terracotta" className="bg-slate-900">Bata Terakota</option>
+                <option value="travertine_minimal" className="bg-slate-900">Travertine Minimalis</option>
+              </select>
+            </div>
+
             <div className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5">
               <Sun className="w-3.5 h-3.5 text-amber-400 ml-1.5" />
               <select
                 value={lightingPreset}
                 onChange={(e) => onChangeLighting(e.target.value as LightingPreset)}
                 aria-label="Pencahayaan"
-                className="bg-transparent text-xs text-slate-200 px-1.5 py-1 focus:outline-none cursor-pointer"
+                className="bg-transparent text-[11px] text-slate-200 px-1 py-1 focus:outline-none cursor-pointer"
               >
                 <option value="golden_hour" className="bg-slate-900">Golden Hour</option>
                 <option value="daylight_studio" className="bg-slate-900">Siang Studio</option>
@@ -985,6 +1135,17 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
                 <option value="overcast_soft" className="bg-slate-900">Softbox Mendung</option>
               </select>
             </div>
+
+            <button
+              onClick={() => setBloomEnabled((b) => !b)}
+              title="Efek cahaya HDR Bloom"
+              className={`px-2 py-1.5 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap ${
+                bloomEnabled ? 'bg-amber-600/80 text-white' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              Bloom
+            </button>
 
             <div className="flex items-center gap-1">
               <button
@@ -994,10 +1155,16 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
                 Isometri
               </button>
               <button
+                onClick={() => handleCameraPreset('pool')}
+                className="px-2 py-1.5 text-[11px] bg-slate-800 hover:bg-slate-700 rounded text-slate-200 whitespace-nowrap"
+              >
+                Teras & Pool
+              </button>
+              <button
                 onClick={() => handleCameraPreset('top')}
                 className="px-2 py-1.5 text-[11px] bg-slate-800 hover:bg-slate-700 rounded text-slate-200 whitespace-nowrap"
               >
-                Denah Atas
+                Denah
               </button>
               <button
                 onClick={() => handleCameraPreset('interior')}
@@ -1012,3 +1179,4 @@ export const BimViewport3D: React.FC<BimViewport3DProps> = ({
     </div>
   );
 };
+
